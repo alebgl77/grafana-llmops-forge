@@ -107,9 +107,11 @@ def main() -> int:
             members = sorted(package.namelist())
         expected = {"SKILL.md"}
         expected.update("scripts/" + name + ".py" for name in (
-            "discover", "forge_dashboards", "grafana_client", "pricing_sources", "review", "visual_audit"))
+            "compare_runs", "comparison_report", "discover", "forge_dashboards", "grafana_client",
+            "pricing_sources", "review", "visual_audit"))
         expected.update("references/" + name for name in (
-            "ai_governance_frameworks.md", "dashboard_blueprints.md", "eu_ai_act_observability.md",
+            "ai_governance_frameworks.md", "comparison.example.json", "comparison.md",
+            "dashboard_blueprints.md", "eu_ai_act_observability.md",
             "grafana_api_compat.md", "instrumentation_guide.md", "locale.fr.json", "model_registry.json",
             "pricing_provenance.md", "query_library.md", "visual_verification.md"))
         expected_paths = sorted("grafana-llmops-forge/" + name for name in expected)

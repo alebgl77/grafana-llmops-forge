@@ -11,13 +11,10 @@ chooses and controls external integrations; there is no mandatory Forge Cloud.
 
 ## Release, integration and proposed work
 
-**Status: 2026-10-27.** The released baseline is **v2.0.5**, published on 2026-10-27.
-It separates static illustrations, live dashboard capture and optional semantic visual review;
-updates CI to setup-python 7.1.0 with manual dispatch; refreshes the demo to Python 3.15 and
-Prometheus 3.15.1; and enforces datasource/runtime version alignment. Dependabot remains scoped
-to the `/demo` Docker Compose manifest and skips the matrix-controlled Grafana image. The citation
-and production-readiness corrections from earlier releases remain included.
-The remaining H0 contracts, H1–H3, the journey and the decision dossier remain proposed future work.
+**v2.0.5**, released on 2026-10-27, predates the [experimental offline comparison](references/comparison.md)
+on `main`. H0 and H1 still need pilot validation. The full migration workflow and
+the decision dossier remain proposals. Dependabot tracks GitHub Actions and the
+`/demo` Docker Compose manifest, excluding the Grafana image controlled by the test matrix.
 
 Today, Forge is a local Python standard-library CLI and an agent skill. Discovery drives seven
 Grafana dashboards, alerts, pricing and recording rules, portable exports and visual capture.
@@ -28,8 +25,8 @@ evaluation engine.
 The existing domains provide the starting signals: FinOps and self-hosted infrastructure for
 cost and resources; Ops and agents/RAG for latency, retries and failures; quality for external
 evaluation signals. Adoption can help delimit real usage and cohorts where identifiers exist;
-governance supplies declared or observed facts and unknowns. Joining these into a valid
-comparison is future work, not a capability claimed for today's seven dashboards.
+governance supplies declared or observed facts and unknowns. The offline comparison
+reads a separate file. Automatically joining these dashboard signals remains future work.
 
 ## A future journey: should we move this assistant?
 
@@ -140,15 +137,19 @@ perform no writes. Any concealed gap or unexplained financial disagreement holds
 
 ### H1 · Compare a change
 
-**Output:** a narrow baseline/candidate comparison with one of three explicit conclusions:
-comparable and favorable, comparable and unfavorable, or indeterminate. Each conclusion has
-reasons; each indeterminate conclusion has a smallest next measurement or action.
+**Experimental on `main`.** [Run the example](README.md#compare-two-runs) with
+[synthetic inputs](references/comparison.example.json). The CLI pairs tasks by ID.
+Success requires both a passing external quality check and completion by the
+deadline. Reported API spend includes failures and retries. The report shows regressions
+and recoveries and, for comparable runs, what the candidate could spend to match
+the baseline's cost per success. It explains each favorable, unfavorable or
+indeterminate verdict and suggests what to measure when evidence falls short.
 
-Start with reported native API usage cost on one RAG/assistant workload and import existing
-evaluation evidence. Add a self-hosted runtime only after that workflow proves useful;
-estimated costs and allocated infrastructure costs require separately validated provenance.
-Use comparable cohorts and explicit cost/denominator scope, including retries and failures.
-Show cache economics and budget burn only where the required usage and prices are observable.
+**Next pilot.** Validate the declared cost coverage and evaluator stability on one
+API-based RAG assistant. Record the model, prompt and retrieval versions behind
+each variant. Estimated prices and allocated infrastructure costs need separate
+validation before a self-hosted comparison. Cache savings and budget burn depend
+on observable usage and prices.
 
 **Pass only if:** the pilot can reproduce the comparison from its inputs and reject mismatched
 cohorts, windows, success definitions or cost coverage. Sample sizes, uncertainty and evaluator

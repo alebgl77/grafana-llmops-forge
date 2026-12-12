@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- Un comparateur expérimental hors ligne mesure le coût par tâche réussie,
+  signale les régressions et calcule le seuil de parité à partir de deux
+  évaluations appariées. Rapports HTML en français ou anglais et export JSON.
+- La revue de configuration hors ligne est disponible avec `--review`. Les
+  tableaux gèrent mieux les coûts partiels, les filtres et les grilles de panneaux.
+- Le registre distingue les tarifs indisponibles des coûts nuls. Les animations
+  sont reconstruites avec Pillow 13.
 - La démo passe à Prometheus 3.16.0 et actualise l’image Python 3.15.
   Grafana doit pouvoir joindre Prometheus via sa source de données avant la découverte.
 

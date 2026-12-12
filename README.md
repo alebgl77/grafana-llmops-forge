@@ -6,7 +6,7 @@ When LLM spend jumps, compare **cost per request**, **spend by team** and
 **output tokens by model** in Grafana. Forge discovers the metrics your
 datasources expose and builds dashboards and alerts from them.
 
-[Local Grafana demo](#local-grafana-demo) · [Use your own Grafana](#use-your-own-grafana) · [Seven dashboards](#the-seven-blueprints) · [Download the skill](../../releases) · [Français](docs/README.fr.md)
+[Local Grafana demo](#local-grafana-demo) · [Use your own Grafana](#use-your-own-grafana) · [Compare two runs](#compare-two-runs) · [Seven dashboards](#the-seven-blueprints) · [Download the skill](../../releases) · [Français](docs/README.fr.md)
 
 **Try the FinOps dashboard offline.** From the repository root, run this with
 Python 3.9 or later. No Grafana instance, token or package install is needed.
@@ -168,6 +168,27 @@ OTel pricing and generated rules remain independent of that financial choice. Wh
 
 <div align="center"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/pricing-flow.svg"><img src="docs/assets/pricing-flow.gif" alt="Alternative financial sources: recorded cost, native spend or inline estimate; only one source is selected" width="100%"/></picture>
 <sub><i>Three alternative paths shown in priority order. Costs from separate datasources are never combined. <a href="docs/assets/pricing-flow.svg">Static version</a>.</i></sub></div>
+
+## Compare two runs
+
+**Does spending less mean paying less per successful task?** Try the experimental
+offline comparison on `main` with [40 synthetic tasks](references/comparison.example.json).
+A task counts as successful if it passes an external quality check and meets the deadline.
+
+```bash
+python3 scripts/compare_runs.py references/comparison.example.json --out-dir comparison
+```
+
+Open `comparison/comparison.html`. The baseline spends **$0.38 for 38 successes**.
+The candidate spends **$0.37 for 36**. Three tasks regress and one recovers.
+The candidate costs **2.78% more per success**. At 36 successes it breaks even
+at $0.36 and must spend less to beat the baseline. At $0.37 it needs 38 successes.
+
+Follow the [input guide](references/comparison.md) to supply reported API costs
+for every attempt, including failures and retries. Missing measurements or
+mismatched tasks yield an indeterminate verdict. The CLI also writes
+`comparison/comparison.json`. Add `--gate` to exit with code 1 on unfavorable
+or indeterminate results. The example exits 0 by default and 1 with `--gate`.
 
 <a id="try-it-in-60-seconds-no-grafana-needed"></a>
 
@@ -331,6 +352,8 @@ scripts/
   grafana_client.py           # universal client: OSS/Cloud/Enterprise, legacy + K8s-style APIs
   discover.py                 # capability map: real metric names, dialects, gaps
   forge_dashboards.py         # 7 blueprints × detected dialect, cost engine, alerts
+  compare_runs.py             # offline comparison of cost per successful task
+  comparison_report.py        # standalone HTML comparison report in English or French
   visual_audit.py             # render/Playwright capture + DOM pre-scan for vision review
 references/
   model_registry.json         # 30+ models: $/1M in·out·cached, context, provider origin, GPAI
@@ -380,14 +403,9 @@ These are planned horizons, with evidence gates rather than release dates:
 - **H2 · Ship with evidence:** portable promotion dossiers and checks consumed by the customer's existing CI and provisioning tools.
 - **H3 · Rehearse the next migration:** executed migration tests or clearly labeled sensitivity scenarios, after the earlier workflow proves useful.
 
-As of 2026-10-27, **v2.0.5 is the released baseline**. It separates static
-illustrations, live dashboard capture and optional semantic visual review;
-updates CI to setup-python 7.1.0 with manual dispatch; refreshes the demo to
-Python 3.15 and Prometheus 3.15.1; and enforces datasource/runtime Prometheus
-version alignment. Dependabot remains scoped to the `/demo` Docker Compose
-manifest and skips the matrix-controlled Grafana image. The citation and
-production-readiness corrections from earlier releases remain included. The
-proposed comparison and dossier workflows are future work.
+**v2.0.5** is the released baseline and predates the [experimental comparison](#compare-two-runs)
+on `main`. H0 and H1 still need validation on a real workload. The promotion
+dossier and migration rehearsal remain proposals.
 
 Read the [canonical roadmap](ROADMAP.md) or its [French translation](docs/ROADMAP.fr.md) for the future demonstration, scope and pass/fail criteria.
 
