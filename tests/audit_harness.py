@@ -848,6 +848,11 @@ check("volumes nommes declares au niveau racine",
 _pcfg = yaml.safe_load(open(os.path.join(SK, "demo", "prometheus.yml")))
 _ds = yaml.safe_load(open(os.path.join(SK, "demo", "provisioning",
                                       "datasources", "prometheus.yml")))["datasources"][0]
+_grafana_probe = _svc["grafana"]["healthcheck"]["test"]
+check("la sonde Grafana attend le proxy de la datasource de demonstration",
+      _grafana_probe[0] == "CMD-SHELL"
+      and f"/api/datasources/proxy/uid/{_ds['uid']}/api/v1/status/buildinfo" in _grafana_probe[1],
+      str(_grafana_probe))
 _prometheus_runtime_version = (_svc["prometheus"]["image"].split("@", 1)[0]
                                .rsplit(":", 1)[1].removeprefix("v"))
 _prometheus_datasource_version = str(_ds["jsonData"]["prometheusVersion"])
