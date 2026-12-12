@@ -1,8 +1,20 @@
-# grafana-llmops-forge en français
+[![Grafana LLMOps Forge. Dépenses par équipe, coût par requête et répartition par modèle.](identity/cover.jpg)](assets/dashboard-finops.png)
 
-**À partir d'un Grafana joignable et des accès nécessaires**, la forge découvre la télémétrie, génère et déploie les dashboards IA/LLM, puis propose des captures pour une revue visuelle distincte : usages, coûts par origine du fournisseur, activité des agents et éléments d'observabilité utiles à un audit.
+# Grafana LLMOps Forge en français
 
-➡ Le README complet est [en anglais ici](../README.md). Cette page en résume l'essentiel en français.
+**Quelle équipe explique la hausse de vos coûts IA ?** Le tableau de bord FinOps permet de comparer les dépenses par équipe, le coût par requête et les tokens générés par modèle, selon les métriques disponibles dans Grafana.
+
+[Voir la capture Grafana sur données synthétiques](assets/dashboard-finops.png) · [Démarrage](#démarrage) · [Documentation complète en anglais](../README.md)
+
+## Essayer hors ligne
+
+Depuis la racine du dépôt, lancez cette commande avec Python 3.9 ou une version ultérieure.
+
+```bash
+python3 scripts/forge_dashboards.py --selftest --blueprints finops --locale fr
+```
+
+Ouvrez `selftest_output/finops.json` pour examiner les six panneaux. La commande utilise des données synthétiques et produit des fichiers locaux sans déploiement. Le statut `native_upstream_unverified` du manifeste indique que la source fournit les montants et que leur exhaustivité reste à vérifier.
 
 ## Les trois questions auxquelles il répond
 
