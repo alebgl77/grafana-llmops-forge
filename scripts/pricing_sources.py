@@ -16,7 +16,7 @@ import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 AA_API_BASE = "https://artificialanalysis.ai/api/v2"
 AA_URL = f"{AA_API_BASE}/language/models/free"
@@ -35,7 +35,8 @@ MAX_PAGES = 20
 MAX_MODELS = 5000
 MAX_CACHE_BYTES = 2 * 1024 * 1024
 MAX_PRICE_PER_MTOK = 1_000_000
-_PRICE_KEYS = ("input_per_mtok", "output_per_mtok", "cached_input_per_mtok")
+STANDARD_PRICE_KEYS = ("input_per_mtok", "output_per_mtok")
+_PRICE_KEYS = (*STANDARD_PRICE_KEYS, "cached_input_per_mtok")
 _ALLOWED_REGIONS = {"us", "eu", "asia", "unknown"}
 
 
@@ -106,6 +107,19 @@ def _validate_registry_source(source: object, where: str) -> None:
                 f"{where}: third-party pricing needs estimate and attribution")
 
 
+def registry_freshness(registry: dict, today: date) -> dict:
+    """Report the registry review date independently of model price coverage."""
+    stamp = registry.get("_meta", {}).get("verified_at")
+    try:
+        parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        reviewed = parsed.astimezone(timezone.utc).date() if parsed.tzinfo else parsed.date()
+        days = (today - reviewed).days
+    except (AttributeError, ValueError, OverflowError):
+        return {"verified_at": None, "age_days": None, "status": "unknown"}
+    return {"verified_at": stamp, "age_days": days,
+            "status": "future" if days < 0 else "stale" if days > 30 else "current"}
+
+
 def validate_registry(registry: object) -> dict:
     """Valide un registre sans le modifier et retourne le meme objet."""
     if not isinstance(registry, dict):
@@ -116,6 +130,9 @@ def validate_registry(registry: object) -> dict:
         raise RegistryValidationError("registry needs _meta and models")
     if not _registry_date(meta.get("verified_at")):
         raise RegistryValidationError("_meta.verified_at is invalid")
+    for key, expected in (("currency", "USD"), ("unit", "per_million_tokens")):
+        if key in meta and meta[key] != expected:
+            raise RegistryValidationError(f"_meta.{key} must be {expected}")
     sources = meta.get("sources")
     if sources is not None:
         if (not isinstance(sources, dict) or not sources

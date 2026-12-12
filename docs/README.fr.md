@@ -11,10 +11,16 @@
 Depuis la racine du dépôt, lancez cette commande avec Python 3.9 ou une version ultérieure.
 
 ```bash
-python3 scripts/forge_dashboards.py --selftest --blueprints finops --locale fr
+python3 scripts/forge_dashboards.py --selftest --blueprints finops --locale fr --review
 ```
 
-Ouvrez `selftest_output/finops.json` pour examiner les six panneaux. La commande utilise des données synthétiques et produit des fichiers locaux sans déploiement. Le statut `native_upstream_unverified` du manifeste indique que la source fournit les montants et que leur exhaustivité reste à vérifier.
+Ouvrez **`selftest_output/review.html`** dans votre navigateur. Dépliez « Coût moyen par requête » pour vérifier quel compteur sert de dénominateur. La page présente les six panneaux de `finops.json`, leurs unités et leurs requêtes. Enlevez `--blueprints finops` pour parcourir les sept tableaux.
+
+Cette revue locale décrit la configuration. Les données de démonstration sont synthétiques. Le statut `native_upstream_unverified` indique que la source fournit les montants et que leur exhaustivité reste à vérifier. Seule une capture de Grafana permet de juger le rendu réel.
+
+Après mise à jour, relancez la découverte pour identifier les libellés des modèles sur les histogrammes concernés. Avec votre propre carte, ajoutez `--dry-run --with-alerts --review` avant tout déploiement. Vérifiez le seuil du budget et l’éventuelle suspension d’une alerte existante. Gardez cette page en interne, car elle contient les requêtes et peut inclure les déclarations de déploiement. Seul `--review` la régénère.
+
+Le manifeste distingue l’âge du registre de la couverture tarifaire. Au-delà de 30 jours, vérifiez les prix auprès des fournisseurs. Le calcul utilise les tarifs de base des tokens en entrée et en sortie, sans remise de cache ni majoration pour contexte long. Si le débit de requêtes est nul ou absent, le coût unitaire reste indéterminé.
 
 ## Les trois questions auxquelles il répond
 

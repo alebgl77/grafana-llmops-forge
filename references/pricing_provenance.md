@@ -3,64 +3,59 @@
 Le registre livré reste la source hors ligne et ne contient aucune valeur
 Artificial Analysis. Le fallback tiers est désactivé par défaut.
 
-## Revue du seed officiel : 2026-10-08
+## Revue du 12 décembre 2026
 
-Les 33 entrées ont été revues sur les sources officielles : 24 portent un tarif
-officiel et 9 restent indisponibles. Les IDs et leur ordre sont conservés ;
-`verified_at`, `pricing_verified_at` ou `availability_checked_at` indiquent cette
-revue. Cette maintenance du seed est distincte du rafraîchissement local effectué
-pendant une exécution de la forge. Un prix `null` reste inconnu ; les zéros de
-GLM-4.7-Flash restent des tarifs gratuits publiés.
+Le registre conserve ses 33 identifiants. Pour 21 modèles, la source officielle
+permet de calculer un coût en USD par million de jetons. Les 12 autres gardent
+un identifiant utilisable pour la détection et un prix `null`. La valeur `0`
+correspond à une gratuité publiée, comme pour GLM-4.7-Flash.
 
-Les seuls changements de prix sont GLM-5.2, désormais publié à **1,40 / 4,40 /
-0,26 USD** par million de tokens input / output / lecture de cache, avec un
-contexte de 1000000 tokens, et l'ajout du cache READ de Nova Lite à **0,015 USD**
-par million. Tous les autres prix et les tiers longs existants sont conservés.
+### Changements qui affectent les calculs
 
-Pour Nova Lite, le [catalogue régional AWS Bedrock](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrock/current/us-east-1/index.json)
-est en version `20261006144726`, publié le `2026-10-06T14:47:26Z`, avec effet au
-`2026-10-01`. Le périmètre est `Nova Lite`, `On-demand Inference`,
-`regionCode=us-east-1` (N. Virginia), synchrone standard. Les trois dimensions
-sont exprimées par 1000 tokens ; la conversion en prix par million multiplie
-chaque montant par 1000 :
+- [OpenAI](https://developers.openai.com/api/docs/deprecations) a retiré
+  GPT-4.1 nano et o4-mini le 23 octobre. Leurs anciens tarifs ne s’appliquent
+  plus, y compris pour les identifiants datés. GPT-4.1 reste tarifé jusqu’à
+  son arrêt annoncé le 14 janvier 2027.
+- [Mistral](https://docs.mistral.ai/models) a déprécié Large 3 le 31 octobre.
+  Son tarif direct actuel n’a pas pu être confirmé. Les versions Medium 3
+  2505, Small 3.2 2506 et Magistral 1.2 ont été retirées. Le registre ne
+  déduit plus le prix de `magistral-medium` de l’entrée générique `magistral`.
+- [DeepSeek](https://api-docs.deepseek.com/quick_start/pricing/) distingue les
+  heures pleines et creuses, ce que le schéma ne sait pas représenter.
+  `deepseek-v4-pro` ne désigne plus l’entrée `deepseek-v4-pro-max`. Les
+  [modèles remplacés](https://api-docs.deepseek.com/updates/) restent sans prix.
+- [Google](https://aistudio.google.com/docs/deprecations) redirige
+  `gemini-2.5-flash` vers [Gemini 3.5 Flash-Lite](https://aistudio.google.com/docs/pricing#gemini-3.5-flash-lite)
+  depuis le 1er décembre. Le remplacement est facturé aux mêmes montants
+  pour le périmètre suivi, soit 0,30 en entrée, 2,50 en sortie et 0,03 en
+  lecture de cache.
 
-| Dimension | SKU | USD / 1000 tokens | USD / million |
-| --- | --- | ---: | ---: |
-| Input | `QRGWJ3P8FT28EYX2` | 0,000060 | 0,06 |
-| Output | `CBZ6A6U7XK8WJ3KA` | 0,000240 | 0,24 |
-| Cache READ | `FYTFBAWEJFBAVTWK` | 0,000015 | 0,015 |
+- L’[identifiant Bedrock](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-lite.html)
+  `amazon.nova-lite-v1:0` correspond à Nova Lite. Les profils interrégionaux
+  restent distincts. L’identifiant seul ne précise pas la région d’exécution.
+  Pour une région différente de `us-east-1`, vérifier le tarif local.
 
-Aucun tarif de cache WRITE n'est ajouté. Les prix sont en USD, standard
-non-batch, hors remises volume, avec les limites de périmètre suivantes :
+### Périmètre des prix
 
-| Fournisseur | Sources exactes revues et périmètre |
+Les expressions PromQL utilisent les prix de base en entrée et en sortie.
+Le registre documente aussi la lecture du cache (`cached_input_per_mtok`) et
+les paliers de contexte (`tiered_pricing`). Les expressions ne les appliquent
+pas. Les remises contractuelles, les lots, l’écriture et le stockage du cache
+restent hors calcul. Pour estimer un coût historique, utiliser la grille
+applicable à la date du trafic dans `model_registry.local.json`.
+
+| Fournisseur | Source et périmètre |
 | --- | --- |
-| OpenAI | [Tarification](https://developers.openai.com/api/docs/pricing), fiches [GPT-5.5](https://developers.openai.com/api/docs/models/gpt-5.5), [GPT-5.4](https://developers.openai.com/api/docs/models/gpt-5.4), [GPT-5.4-mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini), [GPT-5.4-pro](https://developers.openai.com/api/docs/models/gpt-5.4-pro), [GPT-4.1](https://developers.openai.com/api/docs/models/gpt-4.1), [GPT-4.1-nano](https://developers.openai.com/api/docs/models/gpt-4.1-nano) et [o4-mini](https://developers.openai.com/api/docs/models/o4-mini). Tiers longs existants de 5.5, 5.4 et 5.4-pro au-delà de 272000 tokens input conservés ; aucun prix de cache long non publié n'est inventé. Nano et o4-mini restent tarifés, avec arrêt annoncé au 2026-10-23 dans les [dépréciations](https://developers.openai.com/api/docs/deprecations). |
-| Anthropic | [Tarification](https://platform.claude.com/docs/en/about-claude/pricing), [Fable 5](https://platform.claude.com/docs/en/models/fable-5/overview), [Opus 4.8](https://platform.claude.com/docs/en/models/opus-4-8/overview), [Sonnet 4.6](https://platform.claude.com/docs/en/models/sonnet-4-6/overview), [Sonnet 5](https://platform.claude.com/docs/en/models/sonnet-5/overview) et [Haiku 4.5](https://platform.claude.com/docs/en/models/haiku-4-5/overview). Tarifs API standard et cache en lecture ; modèles legacy encore actifs. La mention historique de contrôle export de Fable, non étayée, est supprimée. |
-| Google | [Gemini 3.1 Pro Preview](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.1-pro-preview), [3 Flash Preview](https://ai.google.dev/gemini-api/docs/pricing#gemini-3-flash-preview), [3.1 Flash-Lite](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.1-flash-lite) et [2.5 Flash](https://ai.google.dev/gemini-api/docs/pricing#gemini-2.5-flash). Pro couvre toutes les modalités input/cache ; Flash couvre texte/image/vidéo, sans les tarifs audio input/cache plus élevés. Le stockage du cache est exclu. 2.5 Flash reste servi aux utilisateurs existants selon les [dépréciations](https://ai.google.dev/gemini-api/docs/deprecations). |
-| Mistral | [Prix de Large 3](https://docs.mistral.ai/inference/pricing). [Medium 3](https://docs.mistral.ai/models/mistral-medium-3-25-05) est déprécié le 2026-05-22, [Small 3.2](https://docs.mistral.ai/models/mistral-small-3-2-25-06) le 2026-04-30. [Magistral Medium](https://docs.mistral.ai/models/magistral-medium-1-2-25-09) et [Small](https://docs.mistral.ai/models/magistral-small-1-2-25-09) sont dépréciés ; l'ID générique reste ambigu. Les trois entrées indisponibles conservent `null`, sans assimiler dépréciation et retrait. |
-| xAI | [Retrait du 15 mai](https://docs.x.ai/developers/migration/may-15-retirement) : les variantes Grok 4 et 4 Fast sont retirées au 2026-05-15 et routées vers Grok 4.3, au tarif différent. Les deux entrées restent `null`. |
-| Meta | [Présentation officielle de Llama 4](https://ai.meta.com/blog/llama-4-multimodal-intelligence/) : poids téléchargeables et partenaires d'hébergement, sans tarif universel d'API hébergée pour Maverick. |
-| DeepSeek | [Prix courants](https://api-docs.deepseek.com/quick_start/pricing/) et [mises à jour](https://api-docs.deepseek.com/updates/) : v4-flash est retiré et routé vers v4.1-flash, dont les tarifs peak/off-peak ne sont pas représentables ici ; l'ID exact v4-pro-max est absent, sans équivalence établie avec pro ; v3.2 est remplacé et n'a pas de tarif direct courant. Les trois entrées restent `null`. |
-| Alibaba | [Qwen3.7-Max](https://www.alibabacloud.com/help/en/model-studio/qwen3-7-max) et [Qwen3.6-Plus](https://www.alibabacloud.com/help/en/model-studio/qwen3-6-plus) : tarifs International, Singapore, avec lecture de cache **explicite**. Pour 3.7-Max, le cache implicite coûte 0,50 USD par million, contre 0,25 USD pour la lecture du cache explicite retenue ici. Le tier de 3.6-Plus au-delà de 256000 tokens est conservé. |
-| Moonshot | La [page officielle Kimi](https://platform.kimi.ai/) expose K2.6 à 0,95 / 4 / 0,16 USD par million. La page canonique de documentation ne livrait pas les montants dans l'extraction consultée ; le lien du registre pointe donc vers la preuve numérique visible. Le contexte existant de 256000 tokens est conservé. |
-| Z.AI | [Prix officiels](https://docs.z.ai/guides/overview/pricing) de GLM-5.2 et GLM-4.7-Flash, et [contexte de GLM-5.2](https://docs.z.ai/guides/llm/glm-5.2). GLM-5.2 passe de `unavailable` à `official`, avec une date de vérification du prix remplaçant la date de contrôle de disponibilité. |
-| MiniMax | [Tarifs pay-as-you-go](https://platform.minimax.io/docs/guides/pricing-paygo) de M3 **Standard**, remise permanente de 50 % déjà incluse ; Priority à 1,5 fois ce tarif exclu. La source indique « 512k » : le seuil existant de 512000 tokens est conservé sans affirmer une base 1024. |
-
-Les alias `qwen-max` et `qwen-plus` sont retirés uniquement des entrées
-`qwen3.7-max` et `qwen3.6-plus` : les fiches officielles décrivent des identités
-distinctes, [Qwen-Max](https://www.alibabacloud.com/help/en/model-studio/qwen-max)
-(1,60 / 6,40 USD, contexte 32768) et
-[Qwen-Plus](https://www.alibabacloud.com/help/en/model-studio/qwen-plus)
-(0,40 / 1,20 USD sans thinking, output 4 USD avec thinking, jusqu'à 256k).
-Aucune nouvelle entrée n'est ajoutée. Les autres raccourcis sont conservés pour
-compatibilité ; cela ne certifie pas leur statut d'alias officiel.
-
-Le schéma reste limité à un prix de base et un seul tier long, avec la lecture
-du cache lorsqu'elle est publiée. Ces tarifs ne garantissent pas une
-reconstitution complète d'une facture fournisseur : modalités, région de
-déploiement, stockage, écritures de cache, routage et options commerciales
-doivent correspondre au périmètre documenté.
+| OpenAI | Fiches [5.5](https://developers.openai.com/api/docs/models/gpt-5.5), [5.4](https://developers.openai.com/api/docs/models/gpt-5.4), [mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini), [pro](https://developers.openai.com/api/docs/models/gpt-5.4-pro) et [4.1](https://developers.openai.com/api/docs/models/gpt-4.1). Le palier au-delà de 272 000 jetons concerne 5.5, 5.4 et 5.4-pro. |
+| Anthropic | [Tarifs API](https://platform.claude.com/docs/en/about-claude/pricing) pour Fable 5, Opus 4.8, Sonnet 4.6, Sonnet 5 et Haiku 4.5, avec lecture du cache. |
+| Google | [Gemini](https://aistudio.google.com/docs/pricing). Le tarif Pro couvre toutes les modalités. Les tarifs Flash couvrent texte, image et vidéo, hors audio. |
+| Amazon | [Bedrock](https://aws.amazon.com/bedrock/pricing/), Amazon Nova, inférence régionale, USA Est (Virginie du Nord), Standard Tier. Nova Lite coûte 0,06 en entrée et 0,24 en sortie. Une remise de 75 % sur l’entrée donne 0,015 en lecture de cache. |
+| xAI | [Retrait de Grok 4 et 4 Fast](https://docs.x.ai/developers/migration/may-15-retirement). Le tarif du remplaçant diffère. |
+| Meta | [Llama 4 Maverick](https://ai.meta.com/blog/llama-4-multimodal-intelligence/) dépend du tarif de l’hébergeur choisi. |
+| Alibaba | [Qwen3.7-Max](https://www.alibabacloud.com/help/en/model-studio/qwen3-7-max) et [Qwen3.6-Plus](https://www.alibabacloud.com/help/en/model-studio/qwen3-6-plus), offre International à Singapour, cache explicite. Le palier de 3.6-Plus s’applique au-delà de 256 000 jetons. |
+| Moonshot | [Kimi K2.6](https://platform.kimi.ai/docs/pricing/chat) pour les comptes existants, fenêtre de 262 144 jetons. |
+| Z.AI | [Tarifs API](https://docs.z.ai/guides/overview/pricing) de GLM-5.2 et GLM-4.7-Flash. |
+| MiniMax | [M3 Standard](https://platform.minimax.io/docs/pricing/overview), remise incluse, hors Priority. Le seuil publié de 512k est interprété comme 512 000 jetons. |
 
 ## Identité des modèles du registre
 

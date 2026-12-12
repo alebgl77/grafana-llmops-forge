@@ -74,6 +74,51 @@ class FinancialP1Tests(unittest.TestCase):
                     self.assertEqual(status, "matched")
                     self.assertEqual(model["id"], versioned)
 
+    def test_nova_lite_regional_price_excludes_cross_region_profiles(self):
+        registry = f.load_registry()
+        model_id = "amazon.nova-lite-v1:0"
+        profiles = [region + "." + model_id for region in ("us", "ca", "eu", "apac")]
+        matched, missing = f.match_models([model_id] + profiles, registry)
+        self.assertEqual([item["reg"]["id"] for item in matched], ["nova-lite"])
+        self.assertCountEqual(missing, profiles)
+
+    def test_retired_openai_models_stay_identifiable_but_unpriced(self):
+        registry = f.load_registry()
+        for model_id, snapshot in (("gpt-4.1-nano", "2025-04-14"), ("o4-mini", "2025-04-16")):
+            compact = snapshot.replace("-", "")
+            for suffix in ("", "-" + compact, "_" + compact, "-" + snapshot):
+                name = model_id + suffix
+                with self.subTest(name=name):
+                    _, model, status = pricing.resolve_registry_model(name, registry["models"])
+                    self.assertEqual(status, "matched")
+                    self.assertEqual(model["id"], model_id)
+                    self.assertEqual(model["pricing_source_kind"], "unavailable")
+                    for field in ("input_per_mtok", "output_per_mtok", "cached_input_per_mtok"):
+                        self.assertIsNone(model.get(field))
+                    self.assertEqual(f.match_models([name], registry), ([], [name]))
+        for suffix in ("", "-20250414", "_20250414", "-2025-04-14"):
+            active = "gpt-4.1" + suffix
+            with self.subTest(name=active):
+                matched, missing = f.match_models([active], registry)
+                self.assertEqual(missing, [])
+                self.assertEqual([item["reg"]["id"] for item in matched], ["gpt-4.1"])
+                self.assertIsNotNone(matched[0]["reg"]["output_per_mtok"])
+
+    def test_distinct_variants_never_share_a_pricing_destination(self):
+        models = f.load_registry()["models"]
+        for variant, other in (("deepseek-v4-pro", "deepseek-v4-pro-max"),
+                               ("magistral-medium", "magistral")):
+            for suffix in ("", "-20261008", "_20261008", "-2026-10-08"):
+                name = variant + suffix
+                with self.subTest(name=name):
+                    _, model, status = pricing.resolve_registry_model(name, models)
+                    if status == "matched":
+                        self.assertEqual(model["id"], variant)
+                    else:
+                        self.assertEqual(status, "absent")
+                    self.assertTrue(pricing._registry_destinations(name, models).isdisjoint(
+                        pricing._registry_destinations(other, models)))
+
     def test_only_delimited_calendar_dates_are_compatible(self):
         models = f.load_registry()["models"]
         for suffix in ("-20260115", "_20260115", "-2026-01-15"):
