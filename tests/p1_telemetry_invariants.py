@@ -197,6 +197,41 @@ def check_ambiguity(out_dir):
     assert context(both_models).primary.s.model_label == "gen_ai_request_model"
 
 
+def adoption_cases():
+    """Separation from churn, idle counters, and missing weekly observations."""
+    for dialect, metric, group in (("litellm", "litellm_requests_metric_total", "team"),
+                                   ("otel_genai", "gen_ai.client.operation.duration_count", "team.name")):
+        entry = {"metric_names": [metric], "model_label": "model",
+                 "group_labels": [{"label": group, "cardinality": 4}]}
+        if dialect == "otel_genai":
+            entry["metric_names"].append(metric[:-6] + "_bucket")
+        board = forge.bp_adoption(context({"signals": {"p": {dialect: entry}}}))
+        expr = panel_expr(board, "New adopters (7d)")
+        # Samples 1..7 and 8..14 fall inside the two left-open windows.
+        def traffic(team, values):
+            return {"series": series(metric, {group: team}, 0)["series"], "values": values}
+
+        stable = traffic("a", "0+1x14")
+        lost = traffic("b", "0+1x7 7+0x6")
+        new = traffic("c", "_x8 0+1x6")
+        idle = traffic("d", "0+0x14")
+        for case, inputs, expected in (
+                ("churn", [stable, lost, new, traffic("", "_x8 0+1x6")], 1),
+                ("no entrants", [stable, lost], 0), ("idle", [idle], 0),
+                ("previously idle", [idle, new], 1),
+                ("missing baseline", [new], None),
+                ("missing current", [traffic("b", "0+1x7 _x7")], None)):
+            samples = [] if expected is None else [{"labels": "{}", "value": expected}]
+            yield {"name": f"{dialect} {case}", "interval": "1d", "input_series": inputs,
+                   "promql_expr_test": [{"expr": expr, "eval_time": "14d", "exp_samples": samples}]}
+        yield {"name": f"{dialect} active only", "interval": "1m",
+               "input_series": [series(metric, {group: "a", "model": "in-use"}, 5),
+                                series(metric, {group: "b", "model": "idle"}, 0),
+                                series(metric, {}, 5)],
+               "promql_expr_test": [expr_test(panel_expr(board, title), 1)
+                                     for title in (f"Active entities ({group})", "Distinct models in use")]}
+
+
 def run(promtool, out_dir):
     out_dir.mkdir(parents=True, exist_ok=True)
     check_unknown_bindings(out_dir)
@@ -250,10 +285,12 @@ def run(promtool, out_dir):
     tests.append({"name": "LiteLLM fully dotted counter", "interval": "1m",
                   "input_series": [series(dotted.req, {}, 60)],
                   "promql_expr_test": [expr_test(dotted.req_rate(w="5m"), 1)]})
+    tests.extend(adoption_cases())
     path = out_dir / "p1_telemetry_invariants.json"
     path.write_text(json.dumps({"evaluation_interval": "1m", "tests": tests}, indent=2), encoding="utf-8")
     result = subprocess.run([promtool, "test", "rules", str(path)], check=False)
-    print("Telemetry: 6 naming/legacy/role scenarios, 48 query assertions; ambiguity and unknown-label checks passed.")
+    print(f"Telemetry: {len(tests)} scenarios, "
+          f"{sum(len(t['promql_expr_test']) for t in tests)} query assertions.")
     return result.returncode
 
 

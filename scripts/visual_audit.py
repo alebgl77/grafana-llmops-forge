@@ -28,9 +28,11 @@ import hashlib
 import json
 import os
 import re
+import struct
 import sys
 import time
 import urllib.parse
+import zlib
 from http.cookies import SimpleCookie
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -95,6 +97,34 @@ def load_plan(args) -> list[dict]:
 #  Moteur 1 : renderer natif Grafana                                          #
 # --------------------------------------------------------------------------- #
 
+def _check_renderer_png(data: bytes, ctype: str, target: str) -> None:
+    """Check the PNG container and chunk integrity without decoding pixels."""
+    error = GrafanaError(502, f"renderer returned no valid PNG for {target}",
+                         f"content-type={ctype!r}, bytes={len(data)}")
+    if (len(data) <= 500 or ctype.partition(";")[0].strip().lower() != "image/png"
+            or not data.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")):
+        raise error
+    view = memoryview(data)
+    offset = 8
+    has_data = False
+    while offset + 12 <= len(data):
+        size, kind = struct.unpack_from(">I4s", view, offset)
+        end = offset + 8 + size
+        if (end + 4 > len(data)
+                or zlib.crc32(view[offset + 4:end]) != struct.unpack_from(">I", view, end)[0]):
+            raise error
+        if kind == b"IHDR" and (offset != 8 or not all(struct.unpack_from(">II", view, 16))):
+            raise error
+        if kind == b"IDAT" and size:
+            has_data = True
+        if kind == b"IEND":
+            if has_data and not size and end + 4 == len(data):
+                return
+            raise error
+        offset = end + 4
+    raise error
+
+
 def renderer_available(client: GrafanaClient, uid: str) -> bool:
     try:
         data, ctype = client.get_bytes(f"/render/d-solo/{uid}/x",
@@ -104,9 +134,7 @@ def renderer_available(client: GrafanaClient, uid: str) -> bool:
         if e.status == 404:
             return False
         raise
-    if not ctype.startswith("image/") or len(data) <= 500:
-        raise GrafanaError(502, "renderer probe returned no valid image",
-                           f"content-type={ctype!r}, bytes={len(data)}")
+    _check_renderer_png(data, ctype, "probe")
     return True
 
 
@@ -117,11 +145,10 @@ def capture_renderer(client: GrafanaClient, dash: dict, out: str, args) -> dict:
     data, ctype = client.get_bytes(
         f"/render/d/{dash['uid']}/x",
         params={**common, "width": args.width, "height": args.full_height})
-    if not ctype.startswith("image/") or len(data) <= 500:
-        raise GrafanaError(502, "renderer returned no valid full-dashboard image",
-                           f"content-type={ctype!r}, bytes={len(data)}")
+    _check_renderer_png(data, ctype, "full dashboard")
     p = os.path.join(out, "full.png")
-    open(p, "wb").write(data)
+    with open(p, "wb") as stream:
+        stream.write(data)
     res["files"].append(p)
     for pan in dash.get("panels", []):
         if pan["type"] not in VISION_PANEL_TYPES:
@@ -130,11 +157,10 @@ def capture_renderer(client: GrafanaClient, dash: dict, out: str, args) -> dict:
             f"/render/d-solo/{dash['uid']}/x",
             params={**{k: v for k, v in common.items() if k != "kiosk"},
                     "panelId": pan["id"], "width": 1000, "height": 500})
-        if not ctype.startswith("image/") or len(data) <= 500:
-            raise GrafanaError(502, f"renderer returned no valid image for panel {pan['id']}",
-                               f"content-type={ctype!r}, bytes={len(data)}")
+        _check_renderer_png(data, ctype, f"panel {pan['id']}")
         p = os.path.join(out, f"panel_{pan['id']:02d}_{slug(pan['title'])}.png")
-        open(p, "wb").write(data)
+        with open(p, "wb") as stream:
+            stream.write(data)
         res["files"].append(p)
     return res
 
@@ -144,8 +170,9 @@ def capture_renderer(client: GrafanaClient, dash: dict, out: str, args) -> dict:
 # --------------------------------------------------------------------------- #
 
 def playwright_dashboard_url(client: GrafanaClient, dash: dict, args) -> str:
-    return (f"{client.base}/d/{dash['uid']}/x?orgId={args.resolved_org_id}&kiosk"
-            f"&from={args.time_from}&to={args.time_to}")
+    query = urllib.parse.urlencode({"orgId": args.resolved_org_id,
+                                    "from": args.time_from, "to": args.time_to})
+    return f"{client.base}/d/{dash['uid']}/x?{query}&kiosk"
 
 
 def _url_origin(parts) -> tuple:
@@ -159,14 +186,12 @@ def _url_origin(parts) -> tuple:
 
 
 def _dashboard_prefix(parts) -> tuple[str, str] | None:
-    segments = parts.path.split("/")
-    try:
-        index = segments.index("d")
-        uid = urllib.parse.unquote(segments[index + 1])
-    except (ValueError, IndexError):
-        return None
-    prefix = "/".join(segments[:index + 2])
-    return prefix, uid
+    # Work from the dashboard route, not a possible /d/ in a proxy subpath.
+    segments = parts.path.rstrip("/").split("/")
+    for depth in (3, 2):  # /d/uid/slug or /d/uid
+        if len(segments) >= depth and segments[-depth] == "d":
+            return "/".join(segments[:-depth]), urllib.parse.unquote(segments[1 - depth])
+    return None
 
 
 def _checked_goto(page, url: str, timeout: int = 60000):
@@ -177,6 +202,11 @@ def _checked_goto(page, url: str, timeout: int = 60000):
     if status < 200 or status >= 300:
         raise GrafanaError(status, "Playwright navigation failed", url)
     final_url = getattr(page, "url", "") or getattr(response, "url", "")
+    _check_capture_url(url, final_url)
+    return response
+
+
+def _check_capture_url(url: str, final_url: str) -> None:
     requested, final = urllib.parse.urlsplit(url), urllib.parse.urlsplit(final_url)
     if not final_url or _url_origin(final) != _url_origin(requested):
         raise GrafanaError(403, "Playwright navigation left the Grafana origin",
@@ -185,21 +215,41 @@ def _checked_goto(page, url: str, timeout: int = 60000):
     if final_segments & {"login", "signin", "sign-in"}:
         raise GrafanaError(401, "Playwright was redirected to a login page", final_url)
     expected_dashboard = _dashboard_prefix(requested)
-    actual_dashboard = _dashboard_prefix(final)
-    if (expected_dashboard is None or actual_dashboard is None
-            or actual_dashboard[1] != expected_dashboard[1]
-            or (actual_dashboard[0] != expected_dashboard[0]
-                and not actual_dashboard[0].startswith(expected_dashboard[0] + "/"))):
+    if expected_dashboard is None or _dashboard_prefix(final) != expected_dashboard:
         raise GrafanaError(403, "Playwright left the expected dashboard", final_url)
-    return response
+    expected = urllib.parse.parse_qs(requested.query, keep_blank_values=True)
+    actual = urllib.parse.parse_qs(final.query, keep_blank_values=True)
+    if "orgId" in expected and actual.get("orgId") != expected["orgId"]:
+        raise GrafanaError(403, "Playwright lost the expected Grafana organization", final_url)
+    # Grafana may canonicalize the numeric ID to a dashboard scene key.
+    panels = [value.removeprefix("panel-") for value in actual.get("viewPanel", [])]
+    if panels != expected.get("viewPanel", []):
+        raise GrafanaError(403, "Playwright lost the expected panel selection", final_url)
 
 
-def _scan_dom(body: str, findings: dict) -> None:
+def _scan_dom(body: str, findings: dict) -> dict:
+    local = {}
     folded = body.casefold()
     for marker in DOM_MARKERS:
         n = folded.count(marker.casefold())
         if n:
+            local[marker] = n
             findings[marker] = findings.get(marker, 0) + n
+    return local
+
+
+def _capture_page(page, url: str, path: str, settle_ms: int, result: dict,
+                  *, full_page: bool) -> None:
+    _checked_goto(page, url)
+    page.wait_for_timeout(settle_ms)
+    # The Grafana application can change routes after the HTTP response.
+    body = page.inner_text("body")
+    _check_capture_url(url, page.url)
+    findings = _scan_dom(body, result["dom_findings"])
+    page.screenshot(path=path, full_page=full_page)
+    result["files"].append(path)
+    if findings:
+        result["dom_findings_by_file"][os.path.basename(path)] = findings
 
 
 def _scoped_request_headers(client: GrafanaClient, request_url: str,
@@ -269,7 +319,8 @@ def capture_playwright(client: GrafanaClient, dash: dict, out: str, args) -> dic
               "  pip install playwright && playwright install chromium",
               file=sys.stderr)
         raise RuntimeError("Playwright is not installed")
-    res = {"engine": "playwright", "files": [], "warnings": [], "dom_findings": {}}
+    res = {"engine": "playwright", "files": [], "warnings": [],
+           "dom_findings": {}, "dom_findings_by_file": {}}
     url = playwright_dashboard_url(client, dash, args)
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
@@ -300,21 +351,14 @@ def capture_playwright(client: GrafanaClient, dash: dict, out: str, args) -> dic
                       _route_grafana_request(client, route, request))
         page = context.new_page()
         try:
-            _checked_goto(page, url)
-            page.wait_for_timeout(args.settle_ms)  # laisser les requêtes finir
-            _scan_dom(page.inner_text("body"), res["dom_findings"])
-            p = os.path.join(out, "full.png")
-            page.screenshot(path=p, full_page=True)
-            res["files"].append(p)
+            _capture_page(page, url, os.path.join(out, "full.png"), args.settle_ms,
+                          res, full_page=True)
             for pan in dash.get("panels", []):
                 if pan["type"] not in VISION_PANEL_TYPES:
                     continue
-                _checked_goto(page, url + f"&viewPanel={pan['id']}")
-                page.wait_for_timeout(max(args.settle_ms // 2, 1500))
-                _scan_dom(page.inner_text("body"), res["dom_findings"])
                 p = os.path.join(out, f"panel_{pan['id']:02d}_{slug(pan['title'])}.png")
-                page.screenshot(path=p)
-                res["files"].append(p)
+                _capture_page(page, url + f"&viewPanel={pan['id']}", p,
+                              max(args.settle_ms // 2, 1500), res, full_page=False)
         finally:
             try:
                 context.close()

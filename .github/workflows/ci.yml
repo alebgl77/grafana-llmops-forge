@@ -34,6 +34,9 @@ jobs:
           python tests/burn_alert_recovery_e2e.py --selftest
       - name: Cross-file visual and capture identity contracts
         run: |
+          python tests/dashboard_layout_invariants.py
+          python tests/discovery_invariants.py
+          python tests/review_invariants.py
           python tests/visual_capture_invariants.py
           python tests/project_coherence.py
           python tools/build_visual_assets.py --check
@@ -117,11 +120,9 @@ jobs:
         # No fixed sleep: the script waits until Prometheus has ingested traffic.
         run: |
           python tests/live_query_check.py --prometheus http://localhost:9090 \
-            --wait-for-data 180
+            --require-demo --wait-for-data 180 --out-dir /tmp/lf
       - name: Load the generated cost recording rules and let them evaluate
         run: |
-          python tests/live_query_check.py --prometheus http://localhost:9090 \
-            --wait-for-data 180 --out-dir /tmp/lf >/dev/null
           cp /tmp/lf/prometheus_rules_llmops.yml demo/rules/
           docker compose -f demo/docker-compose.yml restart prometheus
       - name: Values must be internally consistent

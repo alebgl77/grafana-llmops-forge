@@ -1,5 +1,5 @@
 {
-  "source_sha256": "0ce152bc5a6e7a9382f99f4f7692fe2d4863f9f7d5cfda47bd60fe9dd7253f71",
+  "source_sha256": "7dc770568fcf43c9dae28c9e34fa418b4308a95a7ed33674de8ff9bb27f6a761",
   "frame_ms": 50,
   "dependencies": {
     "Pillow": "12.2.0",
@@ -30,8 +30,8 @@
       "frames": 151,
       "duration_ms": 8000,
       "loop": 0,
-      "bytes": 479460,
-      "sha256": "f2a35c603fcb9f37c4069297316d2ff3b888ce3405a89fc527a36cf031615462"
+      "bytes": 478241,
+      "sha256": "32b64a8b07ddab9751b793dc52e34df6a29d2999b44b537c1799570c27f374ec"
     },
     "pricing-flow.gif": {
       "width": 1280,
