@@ -28,12 +28,22 @@ qui inclut cette revue.
 
 ## 2. Séquence
 
+Avant déploiement, `forge_dashboards.py --dry-run --review` prépare une page HTML
+locale pour examiner la disposition, les sources et les requêtes. Cette étape
+n’exécute aucune requête de panneau et ne produit pas de capture de Grafana.
+
 ```bash
 python3 scripts/visual_audit.py --dashboards generated_dashboards --out visual_audit
 # multi-org : --org-id 7 (sinon résolution stricte via /api/org)
 # puis : ouvrir les chemins files[] du manifeste audit_manifest.json (vision)
 # (panel_index = correspondance fichier → titre ; dom_findings = pré-scan Playwright)
 ```
+
+Le renderer doit renvoyer un PNG dont les blocs sont intègres. Le contrôle
+ne décode pas les pixels. Playwright vérifie l’origine, le tableau,
+l’organisation et le panneau après navigation puis après stabilisation.
+`dom_findings_by_file` permet de retrouver les captures concernées par les
+marqueurs d’erreur du DOM.
 
 Les dossiers de capture portent un titre lisible et une empreinte de l’instance, de l’organisation et de l’UID. Deux dashboards de même titre ne partagent donc pas leurs PNG. Les UIDs répétés sont dédupliqués sans perdre les panels du manifeste. Utiliser les chemins `files[]`, sans reconstruire un dossier à partir du seul titre. Le fichier `audit_manifest.json` décrit toujours la dernière exécution dans `--out` ; choisir un répertoire distinct pour archiver chaque campagne.
 

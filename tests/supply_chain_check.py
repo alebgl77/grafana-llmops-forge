@@ -105,8 +105,15 @@ def main() -> int:
         assert document["creationInfo"]["created"] == "1980-01-01T00:00:00Z"
         with zipfile.ZipFile(first) as package:
             members = sorted(package.namelist())
-        assert len(members) == 16, f"payload count changed: {len(members)}"
-        assert f"grafana-llmops-forge/scripts/pricing_sources.py" in members
+        expected = {"SKILL.md"}
+        expected.update("scripts/" + name + ".py" for name in (
+            "discover", "forge_dashboards", "grafana_client", "pricing_sources", "review", "visual_audit"))
+        expected.update("references/" + name for name in (
+            "ai_governance_frameworks.md", "dashboard_blueprints.md", "eu_ai_act_observability.md",
+            "grafana_api_compat.md", "instrumentation_guide.md", "locale.fr.json", "model_registry.json",
+            "pricing_provenance.md", "query_library.md", "visual_verification.md"))
+        expected_paths = sorted("grafana-llmops-forge/" + name for name in expected)
+        assert members == expected_paths, f"unexpected package diff: {set(members) ^ set(expected_paths)}"
         assert not any(name.endswith(("model_registry.local.json",
                                       "model_registry.artificial-analysis.cache.json"))
                        for name in members), (

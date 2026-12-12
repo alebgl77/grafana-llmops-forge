@@ -29,6 +29,9 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import discover  # noqa: E402
 
+DEMO_DIALECTS = {"otel_genai", "litellm", "vllm", "gpu_dcgm", "evals"}
+
+
 class PrometheusCheckError(RuntimeError):
     """An unavailable or malformed backend is never interpreted as no data."""
 
@@ -156,6 +159,8 @@ def main() -> int:
                          "nombre de scrapes deviné est un pile ou face : on "
                          "attend la donnée.")
     ap.add_argument("--out-dir", default="/tmp/live_forge")
+    ap.add_argument("--require-demo", action="store_true",
+                    help="Wait for all five demo dialects and require all seven dashboards")
     ap.add_argument("--capability", default="/tmp/live_cap.json")
     a = ap.parse_args()
     base = a.prometheus.rstrip("/")
@@ -167,7 +172,13 @@ def main() -> int:
     deadline = time.time() + a.wait_for_data
     try:
         cap = build_map(base)
-        while not cap["signals"]["live"] and time.time() < deadline:
+        # A first scrape can land midway through the per-dialect probes.
+        required = DEMO_DIALECTS if a.require_demo else set()
+        while not cap["signals"]["live"] or required.difference(cap["signals"]["live"]):
+            if time.time() >= deadline:
+                missing = sorted(required.difference(cap["signals"]["live"]))
+                print(f"Discovery incomplete: {missing or 'no signals'}", file=sys.stderr)
+                return 1
             time.sleep(3)
             cap = build_map(base)
     except PrometheusCheckError as error:
@@ -213,8 +224,18 @@ def main() -> int:
     if r.stdout.strip():
         print(r.stdout.strip().splitlines()[-1])
 
+    files = sorted(os.listdir(a.out_dir))
+    if a.require_demo:
+        manifest = json.loads((pathlib.Path(a.out_dir) / "deploy_manifest.json").read_text(encoding="utf-8"))
+        blueprints = {d["blueprint"] for d in manifest["dashboards"]}
+        from forge_dashboards import BLUEPRINTS
+        if blueprints != set(BLUEPRINTS) or not manifest["recording_rules"]["generated"]:
+            print(f"Incomplete demo deployment plan: {sorted(blueprints)}", file=sys.stderr)
+            return 1
+        files = sorted([name + ".json" for name in blueprints] +
+                       ["alert_" + rule["uid"] + ".json" for rule in manifest["alerts"]])
     checks, empty, errors = 0, [], []
-    for f in sorted(os.listdir(a.out_dir)):
+    for f in files:
         if not f.endswith(".json") or f.startswith("deploy_"):
             continue
         d = json.load(open(os.path.join(a.out_dir, f)))
@@ -253,7 +274,7 @@ def main() -> int:
     if not checks:
         print("  ❌ aucune expression Prometheus vérifiée", file=sys.stderr)
     elif not errors and not empty:
-        print("  ✅ toutes les expressions renvoient des données")
+        print("  ✅ données reçues ou absence explicitement attendue")
     return 1 if (not checks or errors or empty) else 0
 
 

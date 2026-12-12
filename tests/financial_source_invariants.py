@@ -301,6 +301,17 @@ def numerical_absence_checks(promtool, out_dir):
                           "series": metric, "values": "0+0x4 " + " ".join(["_"] * 11)}],
                       "promql_expr_test": [{"expr": source.expr(window="10m"),
                                             "eval_time": "15m", "exp_samples": []}]})
+    ctx = f.Ctx(capability({"p": signals("litellm")}), REGISTRY)
+    ratio = next(p["targets"][0]["expr"] for p in f.bp_finops(ctx).d["panels"]
+                 if p["title"] == "Average cost per request").replace(f.RATE, "5m")
+    for spend, requests, value in ((60, None, None), (60, 0, None), (0, 120, 0), (60, 120, .5)):
+        inputs = [{"series": ctx.primary.spend, "values": f"0+{spend}x10"}]
+        if requests is not None:
+            inputs.append({"series": ctx.primary.req, "values": f"0+{requests}x10"})
+        cases.append({"name": f"spend={spend}, requests={requests}", "interval": "1m",
+                      "input_series": inputs, "promql_expr_test": [
+                          {"expr": ratio, "eval_time": "10m", "exp_samples": [] if value is None
+                           else [{"labels": "{}", "value": value}]}]})
     path = pathlib.Path(out_dir) / "financial_source_absence.yml"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"evaluation_interval": "1m", "tests": cases}, indent=2), encoding="utf-8")

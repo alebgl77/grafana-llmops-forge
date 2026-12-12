@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+from datetime import date
 import io
 import json
 import pathlib
@@ -48,6 +49,96 @@ def monetary(board):
 
 
 class FinancialCoverageTests(unittest.TestCase):
+    def test_explicit_registry_never_falls_back_to_public_prices(self):
+        cap, _ = fixture()
+        with tempfile.TemporaryDirectory() as temp:
+            path = pathlib.Path(temp) / "cap.json"
+            path.write_text(json.dumps(cap), encoding="utf-8")
+            output = pathlib.Path(temp) / "out"
+            for value in (None, "invalid", "{}", '{"_meta":{}}'):
+                prices = path.with_name("prices.json")
+                if value is not None:
+                    prices.write_text(value, encoding="utf-8")
+                stderr = io.StringIO()
+                with self.subTest(value=value), mock.patch.object(sys, "argv", [
+                        "forge", "--registry", str(prices), "--capability", str(path),
+                        "--deploy", "--out-dir", str(output)]), mock.patch.object(
+                        f, "GrafanaClient", side_effect=AssertionError("network attempted")), \
+                        contextlib.redirect_stderr(stderr):
+                    self.assertEqual(f.main(), 2)
+                    self.assertIn("price registry", stderr.getvalue())
+                    self.assertFalse(output.exists())
+
+    def test_only_the_capability_directory_supplies_implicit_contract_prices(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = pathlib.Path(temp)
+            (directory / "model_registry.local.json").write_text("invalid", encoding="utf-8")
+            with mock.patch("builtins.open", wraps=open) as files:
+                f.load_registry(local_path=str(directory / "other" / "model_registry.local.json"))
+                self.assertEqual([call.args[0] for call in files.call_args_list],
+                                 [str(directory / "other" / "model_registry.local.json"), f.BUNDLED_REGISTRY])
+
+    def test_currency_and_unit_cannot_rescale_an_estimate_silently(self):
+        for field, value in (("unit", "per_thousand_tokens"), ("currency", "EUR")):
+            registry = f.load_registry(f.BUNDLED_REGISTRY)
+            registry["_meta"][field] = value
+            with self.assertRaisesRegex(ValueError, field):
+                f.pricing_sources.validate_registry(registry)
+
+    def test_registry_age_is_separate_from_price_coverage(self):
+        for stamp, age, status in (("2026-10-12", 30, "current"), ("2026-10-11", 31, "stale"),
+                                   ("2026-11-12", -1, "future"), (None, None, "unknown"),
+                                   ("2026-11-12T00:10:00+02:00", 0, "current")):
+            registry = {"_meta": {"verified_at": stamp}}
+            result = f.pricing_sources.registry_freshness(registry, date(2026, 11, 11))
+            self.assertEqual((result["age_days"], result["status"]), (age, status))
+
+    def test_duplicate_names_cannot_double_the_estimate_or_the_rules(self):
+        cap, registry = fixture()
+        entry = cap["signals"]["prom-selftest"]["otel_genai"]
+        entry["models_seen"] *= 2
+        entry["discovery_coverage"] = discover.returned_values_coverage(entry)
+        with self.assertRaisesRegex(ValueError, "distinct"):
+            f.Ctx(cap, registry)
+
+    def test_output_only_price_is_counted_once_and_never_activates_a_budget(self):
+        for price in (0, 3):
+            cap, registry = fixture()
+            del registry["models"][0]["input_per_mtok"]
+            registry["models"][0]["output_per_mtok"] = price
+            ctx = f.Ctx(cap, registry)
+            source = ctx.cost_source
+            self.assertEqual(source.coverage["status"], "partial_prices")
+            self.assertEqual(source.coverage["partially_priced_models"], 1)
+            self.assertIn('gen_ai_token_type="output"', source.expr())
+            self.assertNotIn('gen_ai_token_type="input"', source.expr())
+            lines, count = f._rule_lines(ctx, "", "5m")
+            self.assertEqual(count, 1)
+            self.assertIn("- record: " + f.PRICE_OUT, lines)
+            self.assertNotIn("- record: " + f.PRICE_IN, lines)
+            self.assertFalse(budget(ctx))
+
+    def test_high_precision_slo_does_not_inflate_the_error_budget(self):
+        ctx = f.Ctx(*fixture())
+        self.assertIn("SLO 99.0%", f.build_alerts(ctx, "folder", 100)[0]["title"])
+        rule = next(r for r in f.build_alerts(ctx, "folder", 100, 0.99999)
+                    if "burn-fast" in r["uid"])
+        self.assertIn("99.999%", rule["title"])
+        self.assertEqual(rule["data"][0]["model"]["expr"].count("> 0.000144)"), 2)
+
+    def test_bad_numeric_options_are_rejected_before_io(self):
+        for flag, value in (("--rules-window", "0m"), ("--rules-window", "5m]"),
+                            ("--slo-target", "1"), ("--slo-target", "nan"),
+                            ("--slo-target", "0"), ("--daily-budget", "inf"),
+                            ("--daily-budget", "-1"), ("--daily-budget", "nan")):
+            stderr = io.StringIO()
+            with self.subTest(flag=flag, value=value), mock.patch.object(
+                    sys, "argv", ["forge", flag, value, "--deploy"]), \
+                    contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as exc:
+                f.main()
+            self.assertEqual(exc.exception.code, 2)
+            self.assertIn(flag, stderr.getvalue().splitlines()[-1])
+
     def test_discovery_keeps_401_metrics_61_models_41_providers(self):
         names = [f"gen_ai_metric_{i:03d}" for i in reversed(range(401))]
         models = [f"model-{i:03d}" for i in reversed(range(61))]

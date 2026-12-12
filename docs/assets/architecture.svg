@@ -65,8 +65,9 @@
 <text x="664" y="570" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="700" fill="#79c0ff">Governance</text>
 <text x="664" y="598" font-family="Arial, Helvetica, sans-serif" font-size="15" font-weight="400" fill="#b0bac5">Observed and declared evidence</text>
 </g>
-<text x="970" y="566" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#b0bac5">Missing signals are reported.</text>
-<text x="970" y="590" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="400" fill="#b0bac5">Data availability is checked later.</text>
+<text x="970" y="565" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" fill="#ff9830">Offline with --review</text>
+<text x="970" y="588" font-family="Arial, Helvetica, sans-serif" font-size="15" font-weight="400" fill="#b0bac5">review.py exports panel queries</text>
+<text x="970" y="609" font-family="Arial, Helvetica, sans-serif" font-size="15" font-weight="400" fill="#b0bac5">and scope to review.html.</text>
 <path d="M640 631 V644 H330 V658" fill="none" stroke="#79c0ff" stroke-width="2" data-flow="deploy"/>
 <path d="M640 644 H950 V658" fill="none" stroke="#ff9830" stroke-width="2" data-flow="rules"/>
 <rect x="40" y="662" width="580" height="118" rx="10" fill="#161b22" stroke="#3d4856" data-stage="deploy"/>

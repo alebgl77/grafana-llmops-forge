@@ -12,14 +12,17 @@ datasources expose and builds dashboards and alerts from them.
 Python 3.9 or later. No Grafana instance, token or package install is needed.
 
 ```bash
-python3 scripts/forge_dashboards.py --selftest --blueprints finops
+python3 scripts/forge_dashboards.py --selftest --blueprints finops --review
 ```
 
-Open `selftest_output/finops.json` to inspect the six panel definitions.
-The synthetic example uses native spend. In `selftest_output/deploy_manifest.json`,
-`financial_source.coverage.status` is `native_upstream_unverified` because
-Forge cannot verify whether that feed includes every charge. This example
-only generates JSON and rule files. The capture below comes from the live demo stack.
+Open **`selftest_output/review.html`** in a browser. Expand *Average cost per request*
+to see which counter supplies the denominator. The review shows all six panels
+from `finops.json`, with the exact queries, units and datasource UIDs. Remove
+`--blueprints finops` to explore all seven dashboards.
+
+The example uses synthetic native spend. Its coverage is `native_upstream_unverified`
+because Forge cannot tell whether the feed includes every charge. The offline review
+shows configuration. The screenshot below comes from Grafana running the demo.
 
 <div align="center"><img src="docs/assets/dashboard-finops.png" alt="Executive FinOps dashboard rendered in Grafana 12.4.9 with synthetic LLM telemetry" width="100%"/>
 <sub><i><b>Live Grafana 12.4.9 capture</b> rendered from the repository demo stack with synthetic LLM telemetry. The Executive FinOps view shows spend, daily run rate, cost per request, token throughput, team spend and model mix.</i></sub></div>
@@ -36,8 +39,14 @@ before [writing to Grafana](#what-it-touches-and-how-to-back-it-out).
 
 ```bash
 python3 scripts/discover.py --out capability_map.json
-python3 scripts/forge_dashboards.py --capability capability_map.json --blueprints auto --dry-run
+python3 scripts/forge_dashboards.py --capability capability_map.json --dry-run --with-alerts --review
 ```
+
+Open `generated_dashboards/review.html` and check the proposed budget action.
+The file is self-contained and includes query text and any declared inventory shown
+on the dashboards. Keep it with your private exports. Only runs with `--review`
+refresh it. Check `configuration_review` and `generated_at` in `deploy_manifest.json`
+before relying on an earlier export.
 
 To deploy the selected dashboards and alerts, then capture their rendering, run
 
@@ -86,7 +95,7 @@ Most "LLM dashboards" are static JSON that assume your metric names. This is a *
 
 1. **Discovery-first, never assume.** `discover.py` probes your datasources and captures the *actual* metric names present (OTel exporters disagree on suffixes: `_seconds`, `_token`, `_total`). Panels are generated from discovered signals. Discovery alone does not guarantee data for every time range; live query and rendering checks remain necessary. Missing signals become an **instrumentation gap report** with exact configs, not empty panels.
 2. **Four telemetry dialects, one mental model.** OpenTelemetry GenAI (`gen_ai_*`), LiteLLM gateway (`litellm_*`, native USD spend), inference engines (`vllm:*`, `tgi_*`), GPU (`DCGM_*`). Each blueprint is translated into whatever you actually emit.
-3. **Cost is computed, not hoped for.** Native gateway spend when available; otherwise PromQL composed by joining your token counters with a bundled **33-model price registry** (US/EU/Asia, input/output/cached, tiered pricing), refreshable from official pricing pages when stale.
+3. **Where cost comes from.** Forge prefers recorded totals, then native spend, then standard input and output prices from the **33-model registry**. The estimates exclude cache discounts and long-context tiers. Check registry age and coverage before using them for a budget.
 4. **Governance is observable.** The EU AI Act dashboard maps articles (12, 26§6, 50, 73) to live signals: logging evidence, retention posture, incident watch, an auto-built model inventory with provider-origin and GPAI flags, and the post-Digital-Omnibus timeline. A separate optional deployment inventory shows declared processing/storage locations; absent declarations remain unknown.
 5. **Capture first, review explicitly.** After deployment, `visual_audit.py` captures dashboards and panels with the native Grafana renderer or Playwright fallback; Playwright also pre-scans DOM error markers. An optional, separate human or vision-capable agent review uses the checklist to assess scale plausibility, empty panels and cross-panel coherence. That reviewer can guide up to two remediation rounds. Captures and a successful API response alone do not establish semantic correctness.
 
@@ -107,6 +116,11 @@ Most "LLM dashboards" are static JSON that assume your metric names. This is a *
 
 Signal-dependent blueprints materialize only when their inputs are detected; governance also reports gaps. Empty results remain possible after discovery and must be checked on the target instance.
 
+*New adopters (7d)* counts named entities active in the last seven days that were
+inactive or unobserved in the preceding seven. Returns count, departures do not
+cancel arrivals. If either window has no usable counters, the panel returns no data.
+Partial history can still overstate arrivals. The model chart shows requests per second.
+
 <div align="center"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/governance-crosswalk.svg"><img src="docs/assets/governance-crosswalk.gif" alt="Each observed signal is highlighted alongside its indicative references in three governance frameworks" width="100%"/></picture>
 <sub><i>Row-by-row reading of the same signals across three frameworks, not a transfer or certification. <a href="docs/assets/governance-crosswalk.svg">Static version</a>.</i></sub></div>
 
@@ -115,6 +129,20 @@ Plus **provisioned SLO alerts** built the way SREs expect them: **multi-window b
 Burn alerts evaluate the current instant result of both lookback windows. Recovery removes the firing result and follows `noDataState: OK`; historical firing samples do not keep the rule active. No traffic or absent burn inputs also follow that policy; the separate telemetry-signal-lost rule detects missing traffic.
 
 ### Cost that scales
+
+After upgrading, **run discovery again** to bind model and provider labels to
+the relevant OTel histograms. Token sums with directions outside `input` and
+`output` are excluded from inline pricing and recording rules. The same
+`--datasource` selector works in discovery and generation, with exact UID
+precedence over a unique name.
+
+An explicit `--registry` must be readable and valid. Otherwise Forge stops before
+deployment. Without it, Forge looks beside the capability map, then uses the
+bundled registry. Declared units must be USD per million tokens. The manifest's
+`registry` field reports the review date and age independently of coverage.
+Over 30 days triggers a warning. A price for just one token direction contributes
+to a subtotal and cannot enable the budget alert. Cost per request is undefined
+when the request rate is zero or missing.
 
 Financial selection is independent of the operational dashboards: `--cost-mode auto` prefers the exact total metric `llm:cost_usd_per_second`, then native LiteLLM spend, then OTel tokens × registry prices. Candidates are resolved across all Prometheus datasources. If several sources have the same priority, financial generation/deployment stops before remote writes; pass `--datasource <UID|unique name>` to forge or repeat discovery with that selector. `--cost-mode inline` ignores recorded totals but retains native-spend priority. `--cost-mode recorded` requires the discovered total; `:input`/`:output` components alone are insufficient.
 
