@@ -61,9 +61,16 @@ agent (composer le coût registre filtré `gen_ai_agent_name`) ; MCP :
 
 **Question** : « Qui a réellement adopté quoi ? » Public : DSI / transformation.
 
-Générés : entités actives, nouveaux adoptants 7j (offset), modèles distincts,
-req/s total, mix de modèles stacked, trafic par équipe/service, top
-consommateurs de tokens.
+Les compteurs d’entités et de modèles actifs exigent du trafic dans la dernière
+heure et un libellé renseigné. Le graphique par modèle affiche des requêtes
+par seconde. Le tableau classe les principaux consommateurs de tokens.
+
+Les nouveaux adoptants sont les entités actives sur sept jours sans activité
+observée les sept jours précédents, retours inclus. Si A et B utilisaient le
+service et que B et C l’utilisent désormais, C compte pour une arrivée. Le
+départ de A ne la compense pas. Sans compteur exploitable sur l’une des deux
+périodes, le résultat reste absent. Une collecte partielle peut surestimer
+les arrivées.
 
 Extensions : rétention d'usage (entités actives semaine N ET N-1) ; part des
 modèles dont le fournisseur est marqué EU dans le registre (origine, pas lieu de traitement) ; heures de pointe

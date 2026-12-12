@@ -32,6 +32,15 @@ class GrafanaError(RuntimeError):
         self.body = body
 
 
+def prometheus_uid_matches(proms: list, selector: str, signal_uids=()) -> set[str]:
+    """Prefer a literal UID over a display name, including in legacy signal maps."""
+    if not selector:
+        return set()
+    if selector in signal_uids or any(d.get("uid") == selector for d in proms):
+        return {selector}
+    return {d["uid"] for d in proms if d.get("uid") and d.get("name") == selector}
+
+
 def normalized_http_origin(url: str) -> tuple[str, str, int]:
     """Retourne une origine HTTP canonique, ports implicites compris."""
     try:
@@ -478,8 +487,9 @@ class GrafanaClient:
     @staticmethod
     def _proxy_list(body, operation: str) -> list:
         """Valide une réponse proxy : seul ``data: []`` est un vide sain."""
-        if (not isinstance(body, dict) or body.get("status") == "error"
-                or not isinstance(body.get("data"), list)):
+        if (not isinstance(body, dict) or body.get("status", "success") != "success"
+                or not isinstance(body.get("data"), list)
+                or not all(isinstance(value, str) for value in body["data"])):
             raise GrafanaError(502, f"invalid {operation} proxy response",
                                repr(body)[:2000])
         return body["data"]

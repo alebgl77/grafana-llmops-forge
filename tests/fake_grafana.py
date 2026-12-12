@@ -8,6 +8,7 @@ qu'un exploitant comprend, pas une trace Python.
 """
 
 import hashlib, json, re, sys, time
+from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 from http.server import BaseHTTPRequestHandler, HTTPServer
 MODE = sys.argv[1] if len(sys.argv) > 1 else "ok"
@@ -36,7 +37,8 @@ class H(BaseHTTPRequestHandler):
                 code = int(MODE[6:])
                 return self._j(code, {"message":"renderer failure"})
             if MODE == "renderok":
-                return self._b(200, b"\x89PNG\r\n\x1a\n" + b"x" * 1024, "image/png")
+                png = Path(__file__).resolve().parents[1] / "docs/assets/dashboard-finops.png"
+                return self._b(200, png.read_bytes(), "image/png")
             return self._j(200, {})
         if p == "/api/datasources":
             if MODE in ("nods", "ds403"): return self._j(403, {"message":"Forbidden"})

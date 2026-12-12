@@ -15,7 +15,7 @@ import json
 import sys
 from datetime import datetime, timezone
 
-from grafana_client import GrafanaClient, GrafanaError, promql_matcher
+from grafana_client import GrafanaClient, GrafanaError, prometheus_uid_matches, promql_matcher
 
 # Signatures des dialectes de télémétrie IA. Regex volontairement larges :
 # la capability map capture ensuite les noms exacts, base du résolveur de la forge.
@@ -92,21 +92,11 @@ def enrich_signal_entry(entry: dict, dialect: str, label_values, sample: str) ->
     ``label_values(label, selector)`` must raise on a failed request. Per-metric
     bindings preserve unknown ([]) and ambiguous (>1 candidate) observations.
     """
-    for key, candidates in (("model", MODEL_LABEL_CANDIDATES.get(dialect, [])),
-                            ("provider", PROVIDER_LABEL_CANDIDATES.get(dialect, []))):
-        for cand in candidates:
-            vals = label_values(cand, sample)
-            if vals:
-                entry[key + "_label"] = cand
-                entry[{"model": "models_seen", "provider": "providers_seen"}[key]] = sorted(vals)
-                break
+    observed = {}
     if dialect == "otel_genai":
-        for cand in OTEL_LABEL_CANDIDATES["token_type"]:
-            if set(label_values(cand, sample)) & {"input", "output"}:
-                entry["token_type_label"] = cand
-                break
         entry["label_bindings"] = {}
         entry["binding_gaps"] = []
+        names = set(entry.get("metric_names", []))
         for metric in entry.get("metric_names", []):
             normalized = metric.replace(".", "_")
             duration = "operation_duration" in normalized and metric.endswith(("_count", "_bucket"))
@@ -116,10 +106,21 @@ def enrich_signal_entry(entry: dict, dialect: str, label_values, sample: str) ->
             selector = promql_matcher("__name__", "=", metric)
             roles = ("model", "provider", "operation", "error", "tool") if duration else (
                 "model", "provider", "agent", "token_type")
-            bindings = {}
+            # Forge resolves histogram families from their bucket member. A
+            # standalone summary must not select the dimension used for prices.
+            histogram = metric.rsplit("_", 1)[0] + "_bucket" in names
+            bindings, directions = {}, set()
             for role in roles:
-                bindings[role] = [cand for cand in OTEL_LABEL_CANDIDATES[role]
-                                  if label_values(cand, selector)]
+                bindings[role] = []
+                for cand in OTEL_LABEL_CANDIDATES[role]:
+                    vals = label_values(cand, selector)
+                    if not vals:
+                        continue
+                    if histogram and role in ("model", "provider"):
+                        observed.setdefault(cand, set()).update(vals)
+                    if role == "token_type":
+                        directions.update(vals)
+                    bindings[role].append(cand)
             bindings["group_labels"] = []
             for cand in TEAM_LABEL_CANDIDATES:
                 vals = label_values(cand, selector)
@@ -132,6 +133,29 @@ def enrich_signal_entry(entry: dict, dialect: str, label_values, sample: str) ->
                 if not bindings.get(role):
                     entry["binding_gaps"].append(
                         f"{metric}: no observed {role} label; dependent panels/alerts are omitted.")
+            # Keep conflicting labels visible for Forge's ambiguity check.
+            if tokens and len(bindings["token_type"]) == 1:
+                token_label = bindings["token_type"][0]
+                if directions <= {"input", "output"}:
+                    entry["token_type_label"] = token_label
+                else:
+                    bindings["token_type"] = []
+                    entry["binding_gaps"].append(
+                        f"{metric}: {token_label} has values outside input/output; "
+                        "dependent panels/alerts are omitted.")
+    # An unrelated evaluation may expose a request model while the usage
+    # histogram only exposes response models. Keep the same label as Forge,
+    # merging both probes to avoid dropping values between requests.
+    for key, candidates in (("model", MODEL_LABEL_CANDIDATES.get(dialect, [])),
+                            ("provider", PROVIDER_LABEL_CANDIDATES.get(dialect, []))):
+        bound = [cand for cand in candidates if cand in observed]
+        for cand in bound or candidates:
+            vals = set(label_values(cand, sample))
+            vals.update(observed.get(cand, ()))
+            if vals:
+                entry[key + "_label"] = cand
+                entry[{"model": "models_seen", "provider": "providers_seen"}[key]] = sorted(vals)
+                break
     for cand in TEAM_LABEL_CANDIDATES:
         vals = label_values(cand, sample)
         if vals and len(vals) <= 500:
@@ -181,12 +205,15 @@ def build_capability_map(client: GrafanaClient, ds_filter: str | None = None,
              if d.get("type") in ("prometheus", "grafana-amazonprometheus-datasource",
                                   "grafana-azureprometheus-datasource")
              or "mimir" in (d.get("type") or "")]
-    if ds_filter:
-        proms = [d for d in proms
-                 if ds_filter in (d.get("uid", ""), d.get("name", ""))]
+    if ds_filter is not None:
+        matches = prometheus_uid_matches(proms, ds_filter)
+        proms = [d for d in proms if d.get("uid") in matches]
         if not proms:
             raise GrafanaError(
                 404, f"--datasource {ds_filter!r} does not match a Prometheus datasource")
+        if len(proms) != 1:
+            raise GrafanaError(
+                409, f"--datasource {ds_filter!r} is ambiguous; select a UID from {sorted(matches)}")
     for ds in all_ds:
         meta = {"uid": ds.get("uid"), "name": ds.get("name"), "type": ds.get("type"),
                 "default": ds.get("isDefault", False)}

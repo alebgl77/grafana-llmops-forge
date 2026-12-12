@@ -90,7 +90,7 @@ class MainFlowTests(unittest.TestCase):
         self.capability = {"signals": {"live": {"fixture": {"metric_names": ["fixture_gauge"]}}}}
 
     def run_main(self, *, body=None, query_status=None, board=None, discovery=None,
-                 outputs=True, wait=0, filename="fixture.json"):
+                 outputs=True, wait=0, filename="fixture.json", require_demo=False):
         out = self.root / "generated"
         out.mkdir(exist_ok=True)
         default_board = {"panels": [{"title": "Fixture", "datasource": {"type": "prometheus"},
@@ -101,6 +101,8 @@ class MainFlowTests(unittest.TestCase):
             return type("Result", (), {"returncode": 0, "stdout": "generated\n", "stderr": ""})()
         argv = ["live_query_check.py", "--wait-for-data", str(wait), "--out-dir", str(out),
                 "--capability", str(self.root / "cap.json")]
+        if require_demo:
+            argv.append("--require-demo")
         with contextlib.ExitStack() as stack:
             stack.enter_context(patch.object(sys, "argv", argv))
             if isinstance(discovery, Exception):
@@ -122,6 +124,11 @@ class MainFlowTests(unittest.TestCase):
 
     def test_healthy_generated_query_passes(self):
         self.assertEqual(self.run_main(body=vector()), 0)
+
+    def test_partial_first_scrape_cannot_pass_as_a_full_demo(self):
+        partial = {"signals": {"live": {"evals": {"metric_names": ["score"]},
+                                        "gpu_dcgm": {"metric_names": ["gpu"]}}}}
+        self.assertEqual(self.run_main(body=vector(), discovery=partial, require_demo=True), 1)
 
     def test_cli_rejects_timeout_http_malformed_json_and_nonfinite_values(self):
         cases = [TimeoutError(), urllib.error.HTTPError("http://fixture.invalid", 502, "bad", {}, io.BytesIO(b"bad")),
