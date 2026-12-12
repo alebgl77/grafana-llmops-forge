@@ -848,6 +848,9 @@ check("volumes nommes declares au niveau racine",
 _pcfg = yaml.safe_load(open(os.path.join(SK, "demo", "prometheus.yml")))
 _ds = yaml.safe_load(open(os.path.join(SK, "demo", "provisioning",
                                       "datasources", "prometheus.yml")))["datasources"][0]
+check("seule la CI suspend les mises a jour de plugins pendant la decouverte",
+      _svc["grafana"]["environment"].get("GF_PLUGINS_PREINSTALL_AUTO_UPDATE")
+      == "${GITHUB_ACTIONS:+false}")
 _grafana_probe = _svc["grafana"]["healthcheck"]["test"]
 check("la sonde Grafana attend le proxy de la datasource de demonstration",
       _grafana_probe[0] == "CMD-SHELL"

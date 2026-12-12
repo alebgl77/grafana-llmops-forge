@@ -79,6 +79,9 @@ services:
       # Renderer plugin is only needed for `make shots`; set GF_PLUGINS="" to
       # skip the install and start faster, which is what CI does.
       GF_INSTALL_PLUGINS: ${GF_PLUGINS-grafana-image-renderer}
+      # Grafana 13.2 can replace the Prometheus plugin during discovery.
+      # Keep the bundled version in Actions. Grafana ignores an empty override locally.
+      GF_PLUGINS_PREINSTALL_AUTO_UPDATE: "${GITHUB_ACTIONS:+false}"
     volumes:
       - ./provisioning:/etc/grafana/provisioning:ro
       - grafana-data:/var/lib/grafana
