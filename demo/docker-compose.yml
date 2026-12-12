@@ -16,7 +16,7 @@
 #     the local network
 services:
   emitter:
-    image: python:3.15-slim-bookworm@sha256:4e03260adeeebafccd084f3584e6b84823aba5651cfb53ef8a078ed441ddf9cd
+    image: python:3.15-slim-bookworm@sha256:96599df822d0e1c6bb700014a05c7f3c8cabc6e0f7ff3c4f9f69cee033b4b5d9
     command: python /app/emitter.py --port 9109
     volumes:
       - ./emitter.py:/app/emitter.py:ro
@@ -39,7 +39,7 @@ services:
     restart: unless-stopped
 
   prometheus:
-    image: prom/prometheus:v3.15.1@sha256:fa3302279710be2f21a8301ec17a8b4f2301fd829bd113839b3b6b02b6f191a2
+    image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
@@ -88,7 +88,14 @@ services:
       prometheus:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://localhost:3000/api/health"]
+      # Grafana can pass /api/health before it registers the Prometheus plugin.
+      # Verify the same proxy route that discovery uses in this viewer-enabled demo.
+      test:
+        - CMD-SHELL
+        - >-
+          wget -q --spider http://localhost:3000/api/health &&
+          wget -q -O - http://localhost:3000/api/datasources/proxy/uid/demo-prometheus/api/v1/status/buildinfo
+          | grep -q '"status":"success"'
       interval: 5s
       timeout: 5s
       retries: 24
