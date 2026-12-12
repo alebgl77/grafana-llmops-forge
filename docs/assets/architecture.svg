@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="1040" viewBox="0 0 1280 1040" role="img" aria-labelledby="title desc">
 <title id="title">Grafana LLMOps Forge architecture</title>
-<desc id="desc">Independent capability and pricing inputs feed seven blueprints. Deployment, capture and review have distinct outcomes.</desc>
+<desc id="desc">Capability and pricing inputs feed seven blueprints. Deployment, capture and review have distinct outcomes. A separate CLI compares cost per successful task across runs.</desc>
 <rect x="0" y="0" width="1280" height="1040" rx="0" fill="#0d1117" stroke="#0d1117"/>
 <text x="40" y="48" font-family="Arial, Helvetica, sans-serif" font-size="31" font-weight="700" fill="#e6edf3">From observed signals to reviewable evidence</text>
 <text x="40" y="79" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" fill="#b0bac5">Runtime pipeline and its explicit boundaries</text>
@@ -94,6 +94,10 @@
 <text x="680" y="849" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" fill="#80d495">Separate visual review</text>
 <text x="680" y="877" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#b0bac5">Human or vision-capable agent inspects the PNGs</text>
 <text x="680" y="902" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#b0bac5">Fix source, regenerate and recapture if needed</text>
-<text x="40" y="985" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" fill="#b0bac5">CI: offline contracts, live Prometheus queries, value invariants and Grafana deployment.</text>
-<text x="40" y="1013" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" fill="#e6edf3">CI success does not constitute a semantic visual review.</text>
+<text x="40" y="972" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" fill="#ff9830">Independent run comparison</text>
+<text x="40" y="995" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#b0bac5">compare_runs.py compares cost per successful task.</text>
+<text x="40" y="1018" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#b0bac5">comparison_report.py renders the result as HTML.</text>
+<text x="660" y="972" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" fill="#79c0ff">Continuous integration</text>
+<text x="660" y="995" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#b0bac5">CI checks contracts, live Prometheus queries, values and deployment.</text>
+<text x="660" y="1018" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" fill="#e6edf3">CI success does not constitute a semantic visual review.</text>
 </svg>

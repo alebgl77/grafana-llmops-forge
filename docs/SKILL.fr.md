@@ -9,6 +9,20 @@ Ce guide résume le [protocole canonique](../SKILL.md). Il accompagne le dépôt
 le paquet distribué utilise le `SKILL.md` racine. Lire ce protocole avant une
 intervention, notamment ses limites d'accès, de déploiement et de preuve.
 
+## Comparer deux variantes hors ligne
+
+Pour comparer des évaluations existantes, utilisez le [format d’entrée](../references/comparison.md).
+L’exemple suivant utilise 40 tâches synthétiques et ne requiert aucun accès à Grafana.
+
+```bash
+python3 scripts/compare_runs.py references/comparison.example.json --out-dir comparison --locale fr
+```
+
+Consultez `comparison/comparison.html` et le JSON associé. Le coût inclut les tentatives
+échouées et les relances. Une réussite exige une qualité suffisante dans le délai fixé.
+Avec `--gate`, un verdict défavorable ou indéterminé renvoie 1. En cas d’erreur (code 2),
+écartez les rapports précédents. Gardez les identifiants de tâches confidentiels.
+
 ## Principes
 
 - Partir des métriques et des labels découverts. Ne pas inventer de signal.

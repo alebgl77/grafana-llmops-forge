@@ -4,6 +4,7 @@
 capability_map.json
 model_registry.local.json
 generated_dashboards/
+comparison/
 selftest_output/
 visual_audit/
 demo/generated/

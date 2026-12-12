@@ -87,7 +87,8 @@ def banner(social=False):
 
 def architecture():
     s = SVG(1280, 1040, "Grafana LLMOps Forge architecture",
-            "Independent capability and pricing inputs feed seven blueprints. Deployment, capture and review have distinct outcomes.")
+            "Capability and pricing inputs feed seven blueprints. Deployment, capture and review have distinct outcomes. "
+            "A separate CLI compares cost per successful task across runs.")
     s.text(40, 48, "From observed signals to reviewable evidence", 31, INK, True)
     s.text(40, 79, "Runtime pipeline and its explicit boundaries", 18, MUTED)
     s.box(40, 112, 360, 126, "Grafana and datasources", ["Prometheus / Mimir, Loki, Tempo", "Read through grafana_client.py"], key='inputs')
@@ -126,8 +127,12 @@ def architecture():
     s.box(40, 816, 580, 124, "visual_audit.py", ["Renderer / Playwright: PNGs and DOM prechecks", "audit_manifest.json describes capture status"], BLUE, key='capture')
     s.arrow(620, 876, 656, 876, GREEN, key="review")
     s.box(660, 816, 580, 124, "Separate visual review", ["Human or vision-capable agent inspects the PNGs", "Fix source, regenerate and recapture if needed"], GREEN, key='review')
-    s.text(40, 985, "CI: offline contracts, live Prometheus queries, value invariants and Grafana deployment.", 18, MUTED)
-    s.text(40, 1013, "CI success does not constitute a semantic visual review.", 18, INK, True)
+    s.text(40, 972, "Independent run comparison", 18, ORANGE, True)
+    s.lines(40, 995, ["compare_runs.py compares cost per successful task.",
+                      "comparison_report.py renders the result as HTML."], step=23)
+    s.text(660, 972, "Continuous integration", 18, BLUE, True)
+    s.text(660, 995, "CI checks contracts, live Prometheus queries, values and deployment.", 17, MUTED)
+    s.text(660, 1018, "CI success does not constitute a semantic visual review.", 17, INK, True)
     return s.finish()
 
 

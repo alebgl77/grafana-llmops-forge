@@ -32,6 +32,8 @@ jobs:
         run: |
           python tests/live_query_gate_invariants.py
           python tests/burn_alert_recovery_e2e.py --selftest
+      - name: Offline paired comparison and decision thresholds
+        run: python tests/compare_invariants.py
       - name: Cross-file visual and capture identity contracts
         run: |
           python tests/dashboard_layout_invariants.py
@@ -153,6 +155,8 @@ jobs:
         run: python scripts/forge_dashboards.py --selftest --with-alerts
       - name: Audit harness
         run: python tests/audit_harness.py
+      - name: Offline comparison is portable
+        run: python tests/compare_invariants.py
       - name: Live gate and controlled datasource are portable
         run: |
           python tests/live_query_gate_invariants.py

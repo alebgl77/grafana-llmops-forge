@@ -12,14 +12,10 @@ sans Forge Cloud obligatoire.
 
 ## Version publiée, intégration et propositions
 
-**État au 2026-10-27.** La version publiée de référence est **v2.0.5**, sortie le 2026-10-27.
-Elle distingue les illustrations statiques, la capture live des tableaux de bord et la revue
-sémantique optionnelle ; met à jour la CI vers setup-python 7.1.0 avec lancement manuel ;
-rafraîchit la démo vers Python 3.15 et Prometheus 3.15.1 ; et impose l'alignement de version
-entre la datasource et le runtime. Dependabot reste limité au manifeste Docker Compose de
-`/demo` et ignore l'image Grafana pilotée par la matrice. Les corrections de citation et de
-préparation à la production des versions précédentes restent incluses.
-Les contrats H0 restants, H1–H3, le parcours et le dossier de décision restent des travaux futurs proposés.
+La version **v2.0.5**, publiée le 27 octobre 2026, précède l’ajout du [comparateur expérimental hors ligne](../references/comparison.md)
+sur `main`. H0 et H1 restent à valider en pilote. Le parcours de migration complet et
+le dossier de décision restent à l’étude. Dependabot suit les actions GitHub et
+le manifeste Docker Compose de `/demo`, sauf l’image Grafana dont la matrice de tests fixe la version.
 
 Aujourd'hui, Forge est une CLI locale fondée sur la bibliothèque standard Python et un agent skill.
 La découverte alimente sept tableaux de bord Grafana, des alertes, des tarifs et règles
@@ -32,8 +28,8 @@ Les domaines existants fournissent les premiers signaux : FinOps et infrastructu
 pour les coûts et ressources ; Ops et agents/RAG pour la latence, les tentatives supplémentaires
 et les échecs ; qualité pour les évaluations externes. L'adoption peut délimiter les usages réels
 et cohortes lorsque des identifiants existent ; la gouvernance apporte faits déclarés ou observés
-et inconnues. Leur rapprochement en une comparaison valide reste un travail futur :
-ce n'est pas une capacité revendiquée pour les sept tableaux de bord actuels.
+et inconnues. Le comparateur hors ligne lit un fichier distinct. Le rapprochement
+automatique de ces signaux issus des tableaux de bord reste à développer.
 
 ## Un parcours futur : faut-il migrer cet assistant ?
 
@@ -148,16 +144,21 @@ inexpliqué bloque H1.
 
 ### H1 · Comparer un changement
 
-**Résultat :** une comparaison référence/candidat délimitée, avec trois conclusions possibles :
-comparable et favorable, comparable et défavorable, ou indéterminée. Chacune est motivée ;
-toute conclusion indéterminée précise la mesure ou l'action minimale à entreprendre.
+**Expérimental sur `main`.** [Lancez l’exemple](README.fr.md#comparer-deux-versions)
+sur des [données synthétiques](../references/comparison.example.json). La commande
+associe les tâches par identifiant. Une réussite exige une évaluation externe positive
+et le respect du délai. Les coûts déclarés par l’API incluent les échecs et les nouvelles
+tentatives. Le rapport détaille les tâches qui changent de résultat et, si les versions
+sont comparables, le montant auquel la candidate égale le coût par réussite de la référence.
+Il explique chaque verdict favorable, défavorable ou indéterminé et indique la prochaine
+mesure à prendre en cas de données insuffisantes.
 
-Commencer par le coût d'usage API rapporté par la télémétrie native d'une charge RAG/assistant, en important
-les évaluations existantes. Ajouter un runtime auto-hébergé après avoir démontré l'utilité du parcours ;
-coûts estimés et coûts d'infrastructure alloués exigent une provenance validée séparément.
-Comparer des cohortes compatibles avec un périmètre de coût et un dénominateur explicites,
-incluant tentatives supplémentaires et échecs. Analyser économie du cache et consommation
-du budget seulement lorsque les usages et tarifs nécessaires sont observables.
+**Prochain pilote.** Vérifier la couverture déclarée des coûts et la stabilité de
+l’évaluateur sur un assistant RAG utilisant une API. Consigner les versions du modèle,
+du prompt et de la recherche documentaire pour chaque variante. Une comparaison en
+auto-hébergement exige de valider séparément les prix estimés et les coûts d’infrastructure
+alloués. Les économies liées au cache et la consommation du budget dépendent des usages
+et tarifs observables.
 
 **Passage uniquement si :** le pilote reproduit la comparaison à partir de ses données et rejette
 cohortes, fenêtres, définitions de réussite ou couvertures de coût incompatibles. Taille d'échantillon,

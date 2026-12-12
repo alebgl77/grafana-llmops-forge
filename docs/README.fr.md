@@ -4,7 +4,7 @@
 
 **Quelle équipe explique la hausse de vos coûts IA ?** Le tableau de bord FinOps permet de comparer les dépenses par équipe, le coût par requête et les tokens générés par modèle, selon les métriques disponibles dans Grafana.
 
-[Voir la capture Grafana sur données synthétiques](assets/dashboard-finops.png) · [Démarrage](#démarrage) · [Documentation complète en anglais](../README.md)
+[Voir la capture Grafana sur données synthétiques](assets/dashboard-finops.png) · [Démarrage](#démarrage) · [Comparer deux versions](#comparer-deux-versions) · [Documentation complète en anglais](../README.md)
 
 ## Essayer hors ligne
 
@@ -21,6 +21,29 @@ Cette revue locale décrit la configuration. Les données de démonstration sont
 Après mise à jour, relancez la découverte pour identifier les libellés des modèles sur les histogrammes concernés. Avec votre propre carte, ajoutez `--dry-run --with-alerts --review` avant tout déploiement. Vérifiez le seuil du budget et l’éventuelle suspension d’une alerte existante. Gardez cette page en interne, car elle contient les requêtes et peut inclure les déclarations de déploiement. Seul `--review` la régénère.
 
 Le manifeste distingue l’âge du registre de la couverture tarifaire. Au-delà de 30 jours, vérifiez les prix auprès des fournisseurs. Le calcul utilise les tarifs de base des tokens en entrée et en sortie, sans remise de cache ni majoration pour contexte long. Si le débit de requêtes est nul ou absent, le coût unitaire reste indéterminé.
+
+## Comparer deux versions
+
+**Dépenser moins suffit-il à réduire le coût par tâche réussie ?** Essayez le
+comparateur expérimental hors ligne sur `main` avec [40 tâches synthétiques](../references/comparison.example.json).
+Une tâche réussit si elle passe le contrôle de qualité externe et respecte le délai.
+
+```bash
+python3 scripts/compare_runs.py references/comparison.example.json --out-dir comparison --locale fr
+```
+
+Ouvrez `comparison/comparison.html`. La référence dépense **0,38 $ pour 38 réussites**.
+La version candidate dépense **0,37 $ pour 36**. Trois tâches passent de la réussite
+à l’échec et une fait le chemin inverse. Chaque réussite coûte donc **2,78 % de plus**.
+À 36 réussites, la candidate atteint la parité à 0,36 $ et doit dépenser moins
+pour battre la référence. À budget constant de 0,37 $, il lui faut 38 réussites.
+
+Le [guide du format d’entrée](../references/comparison.md) explique comment fournir
+les coûts déclarés par l’API, échecs et nouvelles tentatives compris. Des mesures
+manquantes ou des tâches différentes rendent le verdict indéterminé. La commande
+écrit aussi `comparison/comparison.json`. Ajoutez `--gate` pour obtenir le code
+de sortie 1 en cas de verdict défavorable ou indéterminé. Cet exemple renvoie 0
+par défaut et 1 avec `--gate`.
 
 ## Les trois questions auxquelles il répond
 
@@ -92,15 +115,9 @@ Ces horizons sont prévus avec des critères de passage, sans dates de livraison
 - **H2 · Livrer avec des preuves :** dossiers portables de promotion et contrôles consommés par la CI et les outils de provisioning du client.
 - **H3 · Répéter la prochaine migration :** tests de migration exécutés ou scénarios de sensibilité clairement identifiés, après validation de l'utilité du parcours précédent.
 
-Au 2026-10-27, **v2.0.5 est la version publiée de référence**. Elle distingue
-les illustrations statiques, la capture live des tableaux de bord et la revue
-sémantique optionnelle ; met à jour la CI vers setup-python 7.1.0 avec lancement
-manuel ; et rafraîchit la démo vers Python 3.15 et Prometheus 3.15.1. Un invariant
-empêche désormais toute dérive de version entre la datasource et le runtime
-Prometheus. Dependabot reste limité au manifeste Docker Compose de `/demo` et
-ignore l'image Grafana pilotée par la matrice. Les corrections de citation et de
-préparation à la production des versions précédentes restent incluses. Les
-parcours de comparaison et dossiers proposés restent des travaux futurs.
+La version publiée de référence **v2.0.5** précède l’ajout du [comparateur expérimental](#comparer-deux-versions)
+sur `main`. H0 et H1 restent à valider sur un cas réel. Le dossier de décision
+et la répétition de migration restent à l’étude.
 
 Consulter la [feuille de route française](ROADMAP.fr.md) ou la [version anglaise canonique](../ROADMAP.md) pour la démonstration future, le périmètre et les critères de passage.
 

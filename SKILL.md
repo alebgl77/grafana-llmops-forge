@@ -1,12 +1,32 @@
 ---
 name: grafana-llmops-forge
 allowed-tools: Bash, Read, Write, WebSearch, Env
-description: Runs end-to-end AI/LLM observability on any Grafana (OSS, Cloud, Enterprise) with a single prerequisite, a reachable Grafana. Auto-discovers the instance and which LLM telemetry dialects exist (OpenTelemetry GenAI gen_ai.*, LiteLLM, vLLM, TGI, GPU/DCGM, eval scores), then generates and deploys dashboards (FinOps and cost by provider origin across US/EU/Asia, gateway SLOs, agent and RAG tracing, adoption, quality evaluations, self-hosted inference, and governance evidence read against the EU AI Act, ISO/IEC 42001 and NIST AI RMF). Also emits burn-rate SLO alerts, cost recording rules for Prometheus or the Prometheus Operator, English or French labels, and capture/precheck tools for a separate visual review. Use it whenever the user mentions Grafana, dashboards, AI or LLM monitoring, token costs, AI FinOps, LLMOps, agents or RAG, model adoption, AI Act, ISO 42001 or NIST AI RMF evidence, or Prometheus/Loki/Tempo applied to AI, even without the word dashboard, or to audit a stack emitting nothing yet.
+description: Runs AI/LLM observability on Grafana (OSS, Cloud, Enterprise). Compares cost per successful task offline. Discovers LLM telemetry (OpenTelemetry GenAI gen_ai.*, LiteLLM, vLLM, TGI, GPU/DCGM, eval scores), then generates and deploys dashboards (FinOps and cost by provider origin across US/EU/Asia, gateway SLOs, agent and RAG tracing, adoption, quality evaluations, self-hosted inference, and governance evidence read against the EU AI Act, ISO/IEC 42001 and NIST AI RMF). Also emits burn-rate SLO alerts, cost recording rules for Prometheus or the Prometheus Operator, English or French labels, and capture/precheck tools for a separate visual review. Use it whenever the user mentions Grafana, dashboards, AI or LLM monitoring, token costs, AI FinOps, LLMOps, agents or RAG, model adoption, AI Act, ISO 42001 or NIST AI RMF evidence, or Prometheus/Loki/Tempo applied to AI, even without the word dashboard, or to audit a stack emitting nothing yet.
 ---
 
 # Grafana LLMOps Forge
 
-Turns any Grafana instance into an AI/LLM command centre for a platform team: discovery, dashboard generation, alerting, FinOps, EU AI Act governance. Single prerequisite: `GRAFANA_URL` + a service-account token. Everything else is discovered or provisioned.
+Use `GRAFANA_URL` and a service-account token for live discovery, dashboard generation, alerting, FinOps and governance. For an offline comparison, skip the Grafana pipeline.
+
+## Compare two runs offline (experimental)
+
+Use the [input guide](references/comparison.md) for user-supplied evidence. Try the
+[synthetic example](references/comparison.example.json) only for a demonstration.
+
+```bash
+python3 scripts/compare_runs.py references/comparison.example.json --out-dir comparison
+```
+
+For real runs, substitute the local input file. Use opaque IDs and keep reports
+private. Count reported API spend for all attempts, including retries and failures.
+Never infer per-task quality, latency or cost from dashboard averages.
+
+Add `--locale fr` for French HTML. With `--gate`, unfavorable and indeterminate
+verdicts exit 1. Exit 2 signals an error. Ignore any previous reports in that case.
+Check that `input_sha256` in `comparison/comparison.json` matches the digest printed
+by the command. Use `comparison/comparison.html` to explain the verdict, paired
+regressions and cost per successful task when available. If indeterminate, name
+the missing evidence and next action. A favorable result alone never authorizes deployment.
 
 ## Doctrine (what makes this different)
 
