@@ -220,7 +220,10 @@ def render(report, locale) -> str:
     fields = {"task": tr("Missing task", "Tâche absente"), "quality": tr("Quality", "Qualité"),
               "latency_ms": tr("Latency", "Latence"), "cost_microusd": tr("Cost", "Coût")}
     for side, label in zip(("baseline", "candidate"), labels):
-        for field_name, ids in report["missing"][side].items():
+        for field_name in fields:
+            ids = report["missing"][side].get(field_name)
+            if not ids:
+                continue
             preview = ", ".join(_text(task_id) for task_id in ids[:12])
             missing += (f'<details><summary>{label} · {fields[field_name]} · {min(len(ids), 12)} / {len(ids)}'
                         f'</summary><code>{preview}</code></details>')
@@ -265,13 +268,16 @@ def render(report, locale) -> str:
                   " Les bornes sont arrondies vers l’extérieur. Le verdict utilise les valeurs exactes.")
     footer = tr("Observed differences do not establish cause. This report does not deploy changes.",
                 "Les écarts observés ne démontrent aucun lien de causalité. Ce rapport ne déploie rien.")
+    scope = f'{_text(base["workload"])} · {_text(base["cohort"])}'
+    if "scope_mismatch" in report["reasons"]:
+        scope += f' / {_text(candidate["workload"])} · {_text(candidate["cohort"])}'
     return f"""<!doctype html>
 <html lang="{tr('en','fr')}"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{status} · {title}</title><style>{_STYLE}</style></head>
 <body><main><header><strong>Grafana LLMOps Forge</strong><b class="{verdict}">{status}</b></header>
-<small>{_text(base["workload"])} · {_text(base["cohort"])}</small>
+<small>{scope}</small>
 <h1>{title}</h1>{math}
 <h2>{tr("What to check next", "Prochaine vérification")}</h2><ul>{actions}</ul>{missing}
 {_paired(report["paired"], policy["max_regressions"], tr)}

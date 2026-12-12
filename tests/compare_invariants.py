@@ -170,6 +170,17 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(report["reasons"], ["uncertain"])
         self.assertIn("finite sample", render(report, "en"))
 
+    def test_reloading_sorted_json_keeps_the_same_repair_order(self):
+        data = sample()
+        data["candidate"]["cohort"] = "v2"
+        data["candidate"]["tasks"].pop()
+        data["candidate"]["tasks"][0].update(quality=None, cost_microusd=None)
+        report = compare(data)
+        reloaded = json.loads(json.dumps(report, sort_keys=True))
+        for locale in ("en", "fr"):
+            self.assertEqual(render(report, locale), render(reloaded, locale))
+            self.assertIn("support · v1 / support · v2", render(report, locale))
+
     def test_no_success_precedes_even_certain_failures(self):
         for side in ("baseline", "candidate"):
             data = sample()
