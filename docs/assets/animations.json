@@ -1,8 +1,8 @@
 {
-  "source_sha256": "0ce152bc5a6e7a9382f99f4f7692fe2d4863f9f7d5cfda47bd60fe9dd7253f71",
+  "source_sha256": "6ead90f94eb0c178123bf5a95e7abc61e09e2c986a2caef93f4d7aec4c04e72a",
   "frame_ms": 50,
   "dependencies": {
-    "Pillow": "12.2.0",
+    "Pillow": "13.0.0",
     "PyMuPDF": "1.27.2.3"
   },
   "assets": {

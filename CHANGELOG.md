@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- La démo passe à Prometheus 3.16.0 et actualise l’image Python 3.15.
+  Grafana doit pouvoir joindre Prometheus via sa source de données avant la découverte.
+
 ## [2.0.5] - 2026-10-27
 ### Changed : vérification et dépendances
 - Les illustrations statiques, la capture live Grafana et la revue sémantique

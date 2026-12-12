@@ -1,43 +1,49 @@
-<div align="center">
+<img src="docs/identity/cover.jpg" width="100%" alt="Grafana LLMOps Forge. Explore LLM spend by team, cost per request and model mix."/>
 
-<picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/banner.svg"><img src="docs/assets/banner.gif" alt="Grafana LLMOps Forge: discover and generate, deploy and capture, then review the evidence" width="100%"/></picture>
+# Grafana LLMOps Forge
 
-[Static banner](docs/assets/banner.svg) · [Six animated visual guides](docs/ANIMATED_VISUALS.md)
+When LLM spend jumps, compare **cost per request**, **spend by team** and
+**output tokens by model** in Grafana. Forge discovers the metrics your
+datasources expose and builds dashboards and alerts from them.
 
-# grafana-llmops-forge
+[Local Grafana demo](#local-grafana-demo) · [Use your own Grafana](#use-your-own-grafana) · [Seven dashboards](#the-seven-blueprints) · [Download the skill](../../releases) · [Français](docs/README.fr.md)
 
-**Discover your Grafana telemetry, generate and deploy AI/LLM dashboards, then capture their rendering for a separate visual review.**
-
-[![CI](https://img.shields.io/github/actions/workflow/status/alebgl77/grafana-llmops-forge/ci.yml?branch=main&label=CI&logo=githubactions&logoColor=white)](../../actions/workflows/ci.yml)
-[![Python](https://img.shields.io/badge/python-3.9%2B%20·%20stdlib%20only-3776AB?logo=python&logoColor=white)](#-security-model)
-[![Zero deps](https://img.shields.io/badge/dependencies-0-3fb950)](#-security-model)
-[![Grafana](https://img.shields.io/badge/Grafana-9%20→%2013%2B%20·%20OSS%20·%20Cloud%20·%20Enterprise-F46800?logo=grafana&logoColor=white)](references/grafana_api_compat.md)
-[![Agent Skill](https://img.shields.io/badge/format-Agent%20Skill%20(open%20standard)-d2a8ff)](https://agentskills.io)
-[![EU AI Act](https://img.shields.io/badge/EU%20AI%20Act-observability%20mapped-2ea043)](references/eu_ai_act_observability.md)
-[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-
-**English** · [Français](docs/README.fr.md)
-
-</div>
-
----
-
-Your teams ship LLM features. Your CFO asks what they cost. Your board asks about the **EU AI Act**. Your SREs get paged about latency on a system nobody instrumented. And your Grafana, the tool you already trust, shows none of it.
-
-`grafana-llmops-forge` fixes that with **one prerequisite: a reachable Grafana** (URL + service-account token). Everything else is discovered, not assumed.
-
-**Runs anywhere your platform already is.** Prometheus, Thanos, Mimir, VictoriaMetrics, AWS AMP, Grafana Cloud or Kubernetes under the Prometheus Operator: the generated rules ship in both the portable format and a `PrometheusRule` manifest. Dashboards render in English by default, French with `--locale fr`. Governance evidence reads against the **EU AI Act, ISO/IEC 42001 and NIST AI RMF**; `--framework` picks which.
-
-> **Not the same thing as Grafana Cloud AI Observability.** Grafana shipped its own AI/agent observability (public preview, April 2026). It is excellent, but Cloud-only, and it asks you to adopt *their* SDK. This one works on **self-hosted OSS**, on whatever telemetry you already emit, and adds **cost by provider origin** and **EU AI Act evidence**. Provider origin does not establish processing or storage locations. See the [FAQ](#faq).
+**Try the FinOps dashboard offline.** From the repository root, run this with
+Python 3.9 or later. No Grafana instance, token or package install is needed.
 
 ```bash
-export GRAFANA_URL=https://grafana.your-company.com GRAFANA_TOKEN=glsa_...
+python3 scripts/forge_dashboards.py --selftest --blueprints finops
+```
 
-python3 scripts/discover.py --out capability_map.json          # ① what do you actually have?
-python3 scripts/forge_dashboards.py \
-        --capability capability_map.json \
-        --blueprints auto --deploy --with-alerts               # ② forge + deploy + SLO alerts
-python3 scripts/visual_audit.py --dashboards generated_dashboards  # ③ capture rendering for review
+Open `selftest_output/finops.json` to inspect the six panel definitions.
+The synthetic example uses native spend. In `selftest_output/deploy_manifest.json`,
+`financial_source.coverage.status` is `native_upstream_unverified` because
+Forge cannot verify whether that feed includes every charge. This example
+only generates JSON and rule files. The capture below comes from the live demo stack.
+
+<div align="center"><img src="docs/assets/dashboard-finops.png" alt="Executive FinOps dashboard rendered in Grafana 12.4.9 with synthetic LLM telemetry" width="100%"/>
+<sub><i><b>Live Grafana 12.4.9 capture</b> rendered from the repository demo stack with synthetic LLM telemetry. The Executive FinOps view shows spend, daily run rate, cost per request, token throughput, team spend and model mix.</i></sub></div>
+
+On a live datasource, the team breakdown needs native spend with a group label.
+The cost per request panel needs a request count from that same datasource.
+[See how Forge chooses a cost source](#cost-that-scales).
+
+## Use your own Grafana
+
+Set `GRAFANA_URL` and `GRAFANA_TOKEN` in your environment. Start with discovery
+and a local preview. Review the generated queries and any instrumentation gaps
+before [writing to Grafana](#what-it-touches-and-how-to-back-it-out).
+
+```bash
+python3 scripts/discover.py --out capability_map.json
+python3 scripts/forge_dashboards.py --capability capability_map.json --blueprints auto --dry-run
+```
+
+To deploy the selected dashboards and alerts, then capture their rendering, run
+
+```bash
+python3 scripts/forge_dashboards.py --capability capability_map.json --blueprints auto --deploy --with-alerts
+python3 scripts/visual_audit.py --dashboards generated_dashboards
 ```
 
 `visual_audit.py` captures PNGs and, with Playwright, pre-scans the DOM. It does
@@ -53,8 +59,26 @@ Deployment writes a v2 manifest with `success|partial|failed`; `--best-effort`
 changes only the exit code. Visual audit likewise remains `failed` when an
 expected capture is absent, even when `--allow-empty` explicitly permits exit 0.
 
-<div align="center"><img src="docs/assets/dashboard-finops.png" alt="Executive FinOps dashboard rendered in Grafana 12.4.9 with synthetic LLM telemetry" width="100%"/>
-<sub><i><b>Live Grafana 12.4.9 capture</b> rendered from the repository demo stack with synthetic LLM telemetry. The Executive FinOps view shows spend, daily run rate, cost per request, token throughput, team spend and model mix.</i></sub></div>
+<details>
+<summary><b>Compatibility, installation formats and visual guides</b></summary>
+
+[![CI](https://img.shields.io/github/actions/workflow/status/alebgl77/grafana-llmops-forge/ci.yml?branch=main&label=CI&logo=githubactions&logoColor=white)](../../actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/python-3.9%2B%20·%20stdlib%20only-3776AB?logo=python&logoColor=white)](#-security-model)
+[![Zero deps](https://img.shields.io/badge/dependencies-0-3fb950)](#-security-model)
+[![Grafana](https://img.shields.io/badge/Grafana-9%20→%2013%2B%20·%20OSS%20·%20Cloud%20·%20Enterprise-F46800?logo=grafana&logoColor=white)](references/grafana_api_compat.md)
+[![Agent Skill](https://img.shields.io/badge/format-Agent%20Skill%20(open%20standard)-d2a8ff)](https://agentskills.io)
+[![EU AI Act](https://img.shields.io/badge/EU%20AI%20Act-observability%20mapped-2ea043)](references/eu_ai_act_observability.md)
+[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+Forge works with Prometheus-compatible sources including Thanos, Mimir,
+VictoriaMetrics and AWS AMP. It exports portable rules and a `PrometheusRule`
+manifest for Kubernetes. Dashboards default to English. Use `--locale fr` for
+French and `--framework` to choose EU AI Act, ISO/IEC 42001 or NIST AI RMF
+evidence. Provider origin alone cannot establish processing or storage location.
+
+[Animated workflow](docs/assets/banner.gif) · [Static banner](docs/assets/banner.svg) · [Six animated visual guides](docs/ANIMATED_VISUALS.md) · [FAQ](#faq)
+
+</details>
 
 ## Why this is different
 
@@ -117,13 +141,25 @@ OTel pricing and generated rules remain independent of that financial choice. Wh
 <div align="center"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/pricing-flow.svg"><img src="docs/assets/pricing-flow.gif" alt="Alternative financial sources: recorded cost, native spend or inline estimate; only one source is selected" width="100%"/></picture>
 <sub><i>Three alternative paths shown in priority order. Costs from separate datasources are never combined. <a href="docs/assets/pricing-flow.svg">Static version</a>.</i></sub></div>
 
-## Try it in 60 seconds (no Grafana needed)
+<a id="try-it-in-60-seconds-no-grafana-needed"></a>
+
+## Local Grafana demo
+
+With Docker Compose, Make, Bash, curl and Python 3 installed, run the demo
+from a clean checkout in a shell without Grafana or Prometheus overrides.
 
 ```bash
-make demo    # Grafana + Prometheus + a synthetic LLM metrics emitter, then the full pipeline
+make demo
 ```
 
-Spins up the stack, discovers it, forges and deploys all applicable dashboards with alerts, loads the generated cost recording rules, and prints the URLs (admin/admin). `make shots` captures every panel; `make demo-down` removes everything. This is also the integration test: it runs the exact code path a production instance would.
+Open [Grafana on localhost](http://localhost:3000) with the demo credentials
+`admin` / `admin` and look in **AI Observability**. The stack includes
+Prometheus and a synthetic LLM metrics emitter. Forge discovers these signals,
+deploys the applicable dashboards and alerts, and loads the cost recording rules.
+
+Use `make shots` to capture panels if a renderer or Playwright is available.
+When finished, `make demo-down` removes the demo containers, volumes and
+generated demo files.
 
 ## Quick start
 
@@ -143,7 +179,7 @@ visual verdict and can guide remediation. Otherwise, visual review remains
 <details>
 <summary><b>As a standalone CLI (no AI required)</b></summary>
 
-Pure Python 3.9+ stdlib. No pip install. The three commands at the top of this README cover discovery, deployment and capture; semantic visual review is a separate step. `--dry-run` writes JSON without touching your instance; `--selftest` renders all seven blueprints offline from a simulated capability map.
+Pure Python 3.9+ stdlib. No pip install. [Use your own Grafana](#use-your-own-grafana) covers discovery, local preview, deployment and capture. Visual review is a separate step. `--dry-run` writes JSON without touching your instance; `--selftest` renders all seven blueprints offline from a simulated capability map.
 
 Unknown or officially unpriced detected models can use an explicit third-party
 fallback:
@@ -287,7 +323,7 @@ tests/audit_harness.py        # offline checks across 4 instance topologies + re
 
 ## FAQ
 
-**Why not Grafana Cloud's own AI Observability?** Use it if you're on Cloud and happy to instrument with Grafana's SDK, which does evaluations and conversation replay well. This project targets the other case: self-hosted OSS/Enterprise, telemetry you already emit (OTel, LiteLLM, vLLM, no SDK migration), plus cost attribution by provider origin and an EU AI Act evidence layer, which no vendor ships. Declared deployment locations are shown independently of provider origin. They compose fine: nothing here conflicts with the Grafana plugins.
+**Can I use Forge with an existing Grafana setup?** Forge works with self-hosted Grafana OSS, Enterprise and Grafana Cloud. It can reuse supported OpenTelemetry, LiteLLM and vLLM metrics. If you already use Grafana Cloud AI Observability, inspect the discovered signals and compare the generated panels with your existing dashboards before deployment.
 
 **Does it overwrite my existing dashboards?** No. Everything lives in its own folder with `llmops-forge`-tagged, deterministically-UID'd dashboards. Re-running updates in place.
 
