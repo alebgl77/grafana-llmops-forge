@@ -8,6 +8,11 @@
 
 ## Essayer hors ligne
 
+**Pourquoi 29 tokens peuvent-ils apparaître comme 87 ?** Une réponse relue
+deux fois peut afficher trois fois les mêmes compteurs. Lancez
+`python demo/token_accounting.py` pour [rejouer dix cas](token-accounting.md)
+avec Python seul, sans clé API.
+
 Depuis la racine du dépôt, lancez cette commande avec Python 3.9 ou une version ultérieure.
 
 ```bash
