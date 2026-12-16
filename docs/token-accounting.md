@@ -47,5 +47,6 @@ you the invoice amount or the price of cached input.
 ## Evidence
 
 - [OpenTelemetry fetched response usage](https://github.com/open-telemetry/semantic-conventions-genai/pull/516)
-- [OpenTelemetry background polling example](https://github.com/open-telemetry/semantic-conventions-genai/pull/504)
+- [OpenTelemetry mock server, first poll in progress](https://github.com/open-telemetry/semantic-conventions-conformance/pull/504)
+- [Proposed background inference example and SDK checks](https://github.com/open-telemetry/semantic-conventions-genai/pull/864)
 - [Conformance regression for full response cache hits](https://github.com/open-telemetry/semantic-conventions-conformance/pull/696)
