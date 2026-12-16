@@ -194,6 +194,9 @@ or indeterminate results. The example exits 0 by default and 1 with `--gate`.
 
 ## Local Grafana demo
 
+**Why can 29 tokens look like 87?** [Replay a generation and two reads](docs/token-accounting.md)
+with `python demo/token_accounting.py`. This offline example needs only Python.
+
 With Docker Compose, Make, Bash, curl and Python 3 installed, run the demo
 from a clean checkout in a shell without Grafana or Prometheus overrides.
 

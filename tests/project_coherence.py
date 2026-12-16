@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import re
+import runpy
 import sys
 import unittest
 import xml.etree.ElementTree as ET
@@ -55,6 +56,26 @@ class CoherenceTests(unittest.TestCase):
         self.assertIn("Repères AI Act", translated["options"]["content"])
         self.assertIn("ne prouvent", translated["options"]["content"])
         self.assertEqual(timeline["targets"], translated["targets"])
+
+    def test_offline_token_accounting_demo(self):
+        demo = runpy.run_path(str(ROOT / "demo/token_accounting.py"))
+        results = {name: demo["compare"](spans) for name, spans in demo["cases"]()}
+        self.assertEqual(
+            {key: (r.visible, r.inference) for key, r in results.items()},
+            {
+                "Generate once": (29, 29),
+                "Read twice": (87, 29),
+                "Poll before completion": (58, 29),
+                "Read without original": (29, None),
+                "Reuse full response": (0, 0),
+                "Stale counts on cache hit": (29, 0),
+                "Reuse 8 prompt tokens": (29, 29),
+                "Missing output count": (23, None),
+                "Explicit zero output": (23, 23),
+                "Two potential owners": (58, None),
+            },
+        )
+        self.assertIn("unexpected usage", results["Stale counts on cache hit"].reason)
 
     def test_make_package_builds_and_rule_reload_does_not_hide_errors(self):
         make = (ROOT / "Makefile").read_text(encoding="utf-8")
