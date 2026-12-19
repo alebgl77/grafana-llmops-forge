@@ -28,10 +28,12 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from discover import EVALUATOR_LABELS, otel_usage_profile  # noqa: E402
 from grafana_client import (GrafanaClient, GrafanaError, alert_logical_identity,
                             det_uid, prometheus_uid_matches, promql_metric_selector, promql_name,
                             promql_string, promql_string_content)  # noqa: E402
 import pricing_sources  # noqa: E402
+import export_state  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BUNDLED_REGISTRY = os.path.join(HERE, "..", "references", "model_registry.json")
@@ -61,10 +63,54 @@ class Signals:
         self.providers_seen = entry.get("providers_seen", [])
         self.discovery_coverage = entry.get("discovery_coverage")
         self.label_bindings = entry.get("label_bindings")
+        self.score_bindings = entry.get("score_bindings")
         self.gaps = []
-        groups = sorted(entry.get("group_labels", []), key=lambda g: g["cardinality"])
-        self.group_label = groups[0]["label"] if groups else None
-        self.group_card = groups[0]["cardinality"] if groups else 0
+        if dialect == "evals" and (self.model_label in EVALUATOR_LABELS or
+                any(not self.score_scope(metric)[0] for metric in self.score_bindings or {})):
+            self.gaps.append(
+                f"[{ds_uid}/evals] Check model, evaluator and rubric version. No pooled quality "
+                "threshold for missing model bindings or mixed scores. Review existing alerts separately.")
+        if dialect == "litellm" and self.label_bindings is None and entry.get("group_labels"):
+            self.gaps.append(
+                f"[{ds_uid}/litellm] Legacy group labels are inferred. "
+                "Run discovery again to verify team attribution on the spend counter.")
+        self.groups = entry.get("group_labels", [])
+        self.group_label, self.group_card = self.group_for(None)
+
+    def group_for(self, metric):
+        """Prefer team identity within the series actually being aggregated."""
+        groups = (self.label_bindings.get(metric, {}).get("group_labels", [])
+                  if self.label_bindings is not None and metric else self.groups)
+        return self.preferred_group(groups)
+
+    @staticmethod
+    def preferred_group(groups):
+        # A scrape job can cover several services on the same gateway.
+        priority = {"team": 0, "team_alias": 1, "service_name": 2, "service.name": 2,
+                    "service": 3, "app": 3}
+        usable = (g for g in groups if 0 < g["cardinality"] <= CARDINALITY_LIMIT)
+        group = min(usable, key=lambda g: (priority.get(g["label"], 4), g["cardinality"],
+                                          g["label"]), default=None)
+        return (group["label"], group["cardinality"]) if group else (None, 0)
+
+    def score_scope(self, metric):
+        """Return the model dimension, whether pooling is unsafe and a safe split."""
+        if self.score_bindings is None:
+            # Older discovery could label an evaluator as the model.
+            if self.model_label in EVALUATOR_LABELS:
+                return None, True, None
+            return self.model_label, False, None
+        binding = self.score_bindings.get(metric)
+        if not binding or binding.get("model") in EVALUATOR_LABELS:
+            return None, True, None
+        dimensions = binding["evaluators"]
+        versions = binding.get("rubric_versions", [])
+        if len(dimensions) > 1 or len(versions) > 1 or any(v["cardinality"] != 1 for v in versions):
+            return None, True, None
+        if dimensions and dimensions[0]["cardinality"] > 1:
+            group = dimensions[0]
+            return None, True, group["label"] if group["cardinality"] <= CARDINALITY_LIMIT else None
+        return binding["model"], False, None
 
     @staticmethod
     def family(metric: str) -> str:
@@ -310,15 +356,24 @@ class Q:
         d = sig.dialect
         if d == "otel_genai":
             self.dur = sig.hist_base("operation_duration")
-            self.tok = sig.hist_base("token_usage")
+            self.token_format, counters, gaps = otel_usage_profile(sig.names)
+            sig.gaps.extend(f"[{sig.ds_uid}/otel_genai] {gap}" for gap in gaps)
+            # Only legacy histograms can feed the legacy price calculation.
+            # Never complete a missing direction with a different instrument.
+            self.tok = None if counters else sig.hist_base("token_usage")
+            self.usage_counters = {}
+            for direction in ("input", "output"):
+                candidates = counters.get(direction, [])
+                if len(candidates) > 1:
+                    sig.reject(f"inference {direction} counters", candidates)
+                if candidates:
+                    self.usage_counters[direction] = candidates[0]
             self.ttft = sig.hist_base("time_to_first_token")
             self.tpot = sig.hist_base("time_per_output_token")
-            if self.dur and self.tok:
-                namespaces = {m.replace(".", "_").split("gen_ai_", 1)[0]
-                              for m in (self.dur, self.tok)}
-                if len(namespaces) > 1:
-                    sig.reject("client duration/token usage", (self.dur, self.tok),
-                               "incompatible namespaces")
+            client_metrics = [m for m in (self.dur, self.tok, *self.usage_counters.values()) if m]
+            namespaces = {m.replace(".", "_").split("gen_ai_", 1)[0] for m in client_metrics}
+            if len(namespaces) > 1:
+                sig.reject("client duration/token usage", client_metrics, "incompatible namespaces")
             count = self.dur + "_count" if self.dur else None
             bucket = self.dur + "_bucket" if self.dur else None
             tokens = self.tok + "_sum" if self.tok else None
@@ -327,9 +382,13 @@ class Q:
             self.error_label = sig.label("error", count)
             self.tool_label = sig.label("tool", count)
             self.agent_label = sig.label("agent", tokens)
+            self.usage_agents = {}
             if sig.label_bindings is not None:
+                self.usage_agents = {d: sig.label("agent", metric)
+                                     for d, metric in self.usage_counters.items()}
+                usage = [tokens] if tokens else list(self.usage_counters.values())
                 for role in ("model", "provider"):
-                    bindings = {m: sig.label(role, m) for m in (count, bucket, tokens) if m}
+                    bindings = {m: sig.label(role, m) for m in (count, bucket, *usage) if m}
                     if len({label for label in bindings.values() if label is not None}) > 1:
                         sig.reject(role, [f"{m}: {v!r}" for m, v in bindings.items()],
                                    "incompatible per-metric labels")
@@ -338,23 +397,36 @@ class Q:
                     setattr(sig, role + "_label", None if None in bindings.values()
                             else next(iter(bindings.values()), None))
                 groups_by_metric = [sig.label_bindings.get(m, {}).get("group_labels", [])
-                                    for m in (count, tokens) if m]
+                                    for m in (count, *usage) if m]
                 common = set.intersection(*(set(g["label"] for g in groups)
                                             for groups in groups_by_metric)) if groups_by_metric else set()
-                groups = sorted((g for groups in groups_by_metric for g in groups
-                                 if g["label"] in common), key=lambda g: (g["cardinality"], g["label"]))
-                sig.group_label = groups[0]["label"] if groups else None
-                sig.group_card = max((g["cardinality"] for g in groups
-                                     if g["label"] == sig.group_label), default=0)
+                groups = [{"label": label, "cardinality": max(
+                    g["cardinality"] for items in groups_by_metric for g in items if g["label"] == label)}
+                    for label in common]
+                sig.group_label, sig.group_card = sig.preferred_group(groups)
+            elif counters:
+                # Old capability maps never bound these counters individually.
+                # Show their totals without inheriting labels from other metrics.
+                sig.model_label = sig.provider_label = sig.group_label = None
+                sig.group_card = 0
             sig.token_type_label = sig.label("token_type", tokens)
         elif d == "litellm":
             self.dur = sig.hist_base("request_total_latency", "llm_api_latency")
             self.spend = sig.counter("spend")
             self.req = sig.request_counter()
+            sig.group_label, sig.group_card = sig.group_for(self.req)
+            self.spend_group, _ = sig.group_for(self.spend)
             self.fail = sig.counter("proxy_failed_requests", "api_failed_requests")
             self.tok_in = sig.counter("input_tokens")
             self.tok_out = sig.counter("output_tokens")
             self.remaining_req = sig.find("remaining_requests")
+            bucket = self.dur + "_bucket" if self.dur else None
+            self.latency_model = sig.label("model", bucket)
+            self.input_model = sig.label("model", self.tok_in)
+            self.output_model = sig.label("model", self.tok_out)
+            self.quota_provider = sig.label("provider", self.remaining_req)
+            sig.model_label = sig.label("model", self.req or bucket)
+            sig.provider_label = sig.label("provider", self.req)
         elif d == "vllm":
             self.ttft = sig.hist_base("time_to_first_token_seconds")
             self.tpot = sig.hist_base("time_per_output_token_seconds")
@@ -387,6 +459,8 @@ class Q:
     def req_rate(self, by: str | None = None, sel: str = "", w: str = RATE) -> str | None:
         d = self.s.dialect
         if d in ("otel_genai", "tgi") and getattr(self, "dur", None):
+            if d == "otel_genai" and self.dur + "_count" not in self.s.names:
+                return None
             return f"sum{self.by(by)}(rate({msel(self.dur + chr(95) + 'count', sel)}[{w}]))"
         if d == "litellm" and getattr(self, "req", None):
             return f"sum{self.by(by)}(rate({msel(self.req, sel)}[{w}]))"
@@ -396,7 +470,7 @@ class Q:
 
     def err_rate(self, by: str | None = None, w: str = RATE) -> str | None:
         d = self.s.dialect
-        if d == "otel_genai" and self.dur and self.error_label:
+        if d == "otel_genai" and self.dur and self.error_label and self.dur + "_count" in self.s.names:
             selector = "{" + qlbl(self.error_label) + '!=""}'
             return f"sum{self.by(by)}(rate({msel(self.dur + '_count', selector)}[{w}]))"
         if d == "litellm" and getattr(self, "fail", None):
@@ -412,6 +486,12 @@ class Q:
     def tokens_rate(self, direction: str, by: str | None = None, sel_extra: str = "",
                     w: str = RATE) -> str | None:
         d = self.s.dialect
+        if d == "otel_genai" and self.usage_counters:
+            metric = self.usage_counters.get(direction)
+            if not metric:
+                return None
+            sel = f"{{{sel_extra.lstrip(',')}}}" if sel_extra else ""
+            return f"sum{self.by(by)}(rate({msel(metric, sel)}[{w}]))"
         if d == "otel_genai" and self.tok and self.s.token_type_label:
             sel = f'{{{qlbl(self.s.token_type_label)}={promql_string(direction)}{sel_extra}}}'
             return f"sum{self.by(by)}(rate({msel(self.tok + chr(95) + 'sum', sel)}[{w}]))"
@@ -468,7 +548,52 @@ def match_models(models_seen: list, registry: dict) -> tuple[list, list]:
 
 COST_RECORDED = "llm:cost_usd_per_second"
 PRICE_IN, PRICE_OUT = "llm:price_input_usd_per_token", "llm:price_output_usd_per_token"
+COST_INCOMPLETE = "llm:forge_cost:incomplete"
 INLINE_MODEL_CAP = 40
+
+
+def _preserved_models(sig: Signals) -> bool:
+    info = sig.discovery_coverage
+    counts = {"metric_names": len(sig.names), "models_seen": len(sig.models_seen),
+              "providers_seen": len(sig.providers_seen)}
+    return (isinstance(info, dict) and info.get("scope") == "backend_returned_values"
+            and info.get("local_truncation") is False and info.get("counts") == counts
+            and all(type(n) is int for n in info["counts"].values())
+            and info.get("backend_completeness") == "unknown")
+
+
+def _incomplete_rules(sig: Signals, matched: list, unmatched: list) -> bool:
+    # The inline expression size limit has no bearing on recorded coverage.
+    return (not _preserved_models(sig) or not matched or bool(unmatched)
+            or any(item["reg"].get(k) is None for item in matched
+                   for k in pricing_sources.STANDARD_PRICE_KEYS))
+
+
+def _recorded_budget_gap(queries: dict, registry: dict) -> str | None:
+    """Keep Forge subtotals ineligible, without repricing a standalone external total."""
+    names = {name for q in queries.values() for name in q.s.names}
+    if COST_INCOMPLETE in names:
+        # Discovery can return old series too. Never silently choose the newest set.
+        return ("An incomplete Forge rule set was observed. Verify both prices for every "
+                "model, replace incomplete rules and rediscover without stale markers.")
+    components = {COST_RECORDED + ":input", COST_RECORDED + ":output"}
+    prices = {PRICE_IN, PRICE_OUT}
+    if not (names & components and names & prices):
+        return None
+    # Older Forge rules have no marker. Only check the selected datasource.
+    otel = queries.get("otel_genai")
+    if (not prices <= names or not otel or not otel.tok
+            or not otel.s.token_type_label or not otel.s.model_label):
+        return "Cannot verify the Forge price join. Check both price series and OTel token bindings."
+    if _incomplete_rules(otel.s, *match_models(otel.s.models_seen, registry)):
+        return "Incomplete model or price coverage for the Forge rules. Refresh prices, rules and discovery."
+    recorded = queries.get("recorded")
+    if recorded and (recorded.s.model_label or recorded.s.discovery_coverage is not None):
+        if recorded.s.model_label != otel.s.model_label:
+            return "The recorded and OTel model labels do not match. Check the recording rule target."
+        if not set(otel.s.models_seen).issubset(recorded.s.models_seen):
+            return "OTel models are missing from the recorded scope. Regenerate the rules and rediscover."
+    return None
 
 
 def _duration_milliseconds(value: str) -> int:
@@ -622,6 +747,11 @@ def _rule_lines(ctx, indent: str, window: str) -> list:
             n += 1
     if not n:
         return [], 0
+    if _incomplete_rules(q.s, ctx.matched, ctx.unmatched):
+        # A constant marker survives a name-only capability export. Keep the
+        # existing numeric series available for dashboards and integrations.
+        L += [f"{indent}# Subtotal only. This marker prevents a global budget on rediscovery.",
+              f"{indent}- record: {COST_INCOMPLETE}", f"{indent}  expr: vector(1)"]
 
     def side(direction):
         sel = B1 + qlbl(tt) + "=" + promql_string(direction) + B2
@@ -898,7 +1028,8 @@ def filter_capability_datasource(cap: dict, selector: str | None = None) -> dict
 
 class FinancialSource:
     """A single financial scope; registry pricing is only provenance for inline costs."""
-    def __init__(self, mode: str, q: Q, operational: Q | None, registry: dict):
+    def __init__(self, mode: str, q: Q, operational: Q | None, registry: dict,
+                 recorded_gap: str | None = None):
         self.mode, self.q, self.operational = mode, q, operational
         self.ds_uid = q.s.ds_uid
         self.provenance = "estimate" if mode == "inline" else mode
@@ -908,22 +1039,18 @@ class FinancialSource:
                                    if item["reg"].get("pricing_source_kind") == "artificial_analysis"]
         self.partially_priced = [item["seen"] for item in self.matched
                                  if any(item["reg"].get(k) is None for k in pricing_sources.STANDARD_PRICE_KEYS)]
-        self.is_subtotal = mode == "inline" and bool(self.unmatched or self.partially_priced)
-        self.coverage = self._coverage()
+        self.is_subtotal = bool(recorded_gap) or (
+            mode == "inline" and bool(self.unmatched or self.partially_priced))
+        self.coverage = self._coverage(recorded_gap)
 
-    def _coverage(self) -> dict:
+    def _coverage(self, recorded_gap: str | None = None) -> dict:
         if self.mode != "inline":
-            return {"status": f"{self.mode}_upstream_unverified", "registry_applicable": False,
+            return {"status": "recorded_subtotal" if recorded_gap else f"{self.mode}_upstream_unverified",
+                    "registry_applicable": False,
                     "models_seen": None, "priced_models": None, "partially_priced_models": None,
                     "unpriced_models": None, "backend_completeness": "unknown",
-                    "budget_eligible": True, "budget_omission_reason": None}
-        info = self.q.s.discovery_coverage
-        counts = {"metric_names": len(self.q.s.names), "models_seen": len(self.q.s.models_seen),
-                  "providers_seen": len(self.q.s.providers_seen)}
-        preserved = (isinstance(info, dict) and info.get("scope") == "backend_returned_values"
-                     and info.get("local_truncation") is False and info.get("counts") == counts
-                     and all(type(n) is int for n in info["counts"].values())
-                     and info.get("backend_completeness") == "unknown")
+                    "budget_eligible": recorded_gap is None, "budget_omission_reason": recorded_gap}
+        preserved = _preserved_models(self.q.s)
         reason = None
         if len(self.matched) > INLINE_MODEL_CAP:
             status = "inline_limit_exceeded"
@@ -958,6 +1085,8 @@ class FinancialSource:
 
     def coverage_note(self) -> str:
         coverage = self.coverage
+        if coverage["status"] == "recorded_subtotal":
+            return "Recorded subtotal. Budget omitted: " + coverage["budget_omission_reason"]
         if self.mode != "inline":
             return (f"Coverage: {coverage['status']}; registry coverage is not applicable. "
                     "Upstream completeness is unverified.")
@@ -975,6 +1104,36 @@ class FinancialSource:
         return cost_rate_expr(self.q, self.matched, region=region, window=window,
                               agg=agg, recorded=self.mode == "recorded",
                               recorded_interval=interval)
+
+
+def _operational_query(candidates, diagnostic=None) -> Q | None:
+    """Keep both sides of each SLO on one source, preferring usable counters."""
+    def rank(q):
+        requests = bool(q.req_rate())
+        errors = bool(q.err_rate())
+        latency = bool(q.dur or getattr(q, "ttft", None))
+        return (requests, errors, latency, q.s.dialect == "otel_genai")
+
+    ranked = [(rank(q), q) for q in candidates if q and (q.req_rate() or q.err_rate() or q.dur
+              or getattr(q, "ttft", None) or getattr(q, "remaining_req", None))]
+    best = max((key for key, _ in ranked), default=None)
+    ties = {q.s.ds_uid: q for key, q in ranked if key == best}
+    selected = next(iter(ties.values())) if len(ties) == 1 else None
+    if diagnostic is not None:
+        dialect = next(iter(ties.values())).s.dialect if ties else None
+        if selected:
+            signals = [name for name, present in zip(("requests", "errors", "latency"), best) if present]
+            reason = "Best available traffic signals: " + (", ".join(signals) or "quota")
+            status = "selected"
+        elif ties:
+            reason = (f"Ambiguous {dialect} traffic sources {sorted(ties)}. "
+                      "Select --datasource to generate traffic panels and alerts.")
+            status = "ambiguous"
+        else:
+            reason, status = "No usable traffic signals.", "unavailable"
+        diagnostic.update(status=status, datasource_uid=selected.s.ds_uid if selected else None,
+                          dialect=dialect, candidates=sorted(ties), reason=reason)
+    return selected
 
 
 class Ctx:
@@ -998,8 +1157,10 @@ class Ctx:
                 query = Q(Signals(dialect, entry, ds_uid))
                 self.telemetry_gaps.extend(query.s.gaps)
                 if dialect == "otel_genai" and query.s.label_bindings is None:
+                    scope = ("counter breakdowns omitted" if query.usage_counters
+                             else "semantic labels are inferred")
                     self.telemetry_gaps.append(
-                        f"[{ds_uid}/{dialect}] legacy capability map: semantic labels are inferred; "
+                        f"[{ds_uid}/{dialect}] legacy capability map: {scope}; "
                         "rediscover to verify per-metric bindings.")
                 if query.s.group_card > CARDINALITY_LIMIT:
                     query.s.group_label = None
@@ -1017,7 +1178,25 @@ class Ctx:
         raw_org = cap.get("org_id", cap.get("instance", {}).get("org_id"))
         self.org_id = int(raw_org) if raw_org is not None else None
         self.uid_scope = None
-        self.primary = self.q.get("otel_genai") or self.q.get("litellm")
+        # A gen_ai_evaluation_* series can match the OTel dialect without
+        # carrying traffic. Keep pricing and operational selection independent.
+        candidates = [queries[name] for queries in self.by_datasource.values()
+                      for name in ("otel_genai", "litellm") if name in queries]
+        usage_sources = [q for q in candidates if q.s.dialect == "otel_genai" and q.usage_counters]
+        self.inference_usage = usage_sources[0] if len(usage_sources) == 1 else None
+        if len(usage_sources) > 1:
+            self.telemetry_gaps.append(
+                "Multiple OTel inference counter sources. Select --datasource to show token throughput.")
+        self.operational_source = {}
+        self.operational = _operational_query(candidates, self.operational_source)
+        self.ambiguous_traffic = self.operational_source["status"] == "ambiguous"
+        if self.ambiguous_traffic:
+            self.telemetry_gaps.append(self.operational_source["reason"])
+        priced = next((q for q in candidates if q.s.dialect == "otel_genai"
+                       and q.tok and q.s.model_label and q.s.token_type_label), None)
+        self.primary = priced or self.operational
+        if self.primary is None and not self.ambiguous_traffic:
+            self.primary = self.q.get("otel_genai") or self.q.get("litellm")
         seen = self.primary.s.models_seen if self.primary else []
         self.matched, self.unmatched = match_models(seen, registry)
         self.verified = registry.get("_meta", {}).get("verified_at", "?")
@@ -1059,7 +1238,8 @@ class Ctx:
             otel, lite = queries.get("otel_genai"), queries.get("litellm")
             if any(COST_RECORDED in query.s.names for query in queries.values()):
                 recorded = Q(Signals("recorded", {"metric_names": [COST_RECORDED]}, ds_uid))
-                levels["recorded"].append((recorded, otel or lite))
+                operational = _operational_query([otel, lite]) or otel or lite
+                levels["recorded"].append((recorded, operational))
             if lite and lite.spend:
                 levels["native"].append((lite, lite))
             if otel and otel.tok and otel.s.model_label and otel.s.token_type_label:
@@ -1079,7 +1259,10 @@ class Ctx:
                     "Pass --datasource <UID|unique name> to forge or re-run discovery "
                     "with --datasource; costs from different datasources are not combined.")
                 return
-            self.cost_source = FinancialSource(mode, *candidates[0], self.registry)
+            q, operational = candidates[0]
+            gap = (_recorded_budget_gap(self.by_datasource[q.s.ds_uid], self.registry)
+                   if mode == "recorded" else None)
+            self.cost_source = FinancialSource(mode, q, operational, self.registry, gap)
             self.financial_status = "selected"
             return
         if self.cost_mode == "recorded":
@@ -1106,7 +1289,7 @@ class Ctx:
     def pricing_models(self) -> list:
         """Prices remain useful for OTel rules even when FinOps selects native spend."""
         models = (list(self.primary.s.models_seen)
-                  if self.primary and self.primary.s.dialect == "otel_genai" else [])
+                  if self.primary and self.primary.s.dialect == "otel_genai" and self.primary.tok else [])
         if self.cost_source and self.cost_source.mode == "inline":
             models.extend(self.cost_source.q.s.models_seen)
         return list(dict.fromkeys(models))
@@ -1130,7 +1313,8 @@ def bp_finops(ctx: Ctx) -> Board | None:
     provenance_note = {
         "inline": f"Registry estimate, prices verified {ctx.verified} (USD per 1M tokens).",
         "native": "Native gateway spend; this is not an audited invoice.",
-        "recorded": "Recorded total; upstream pricing provenance is not verified here.",
+        "recorded": ("Recorded subtotal; full cost coverage is not established." if source.is_subtotal
+                     else "Recorded total; upstream pricing provenance is not verified here."),
     }[source.mode]
     b = Board(det_uid("ai-executive-finops", scope=ctx.uid_scope), "AI · Executive FinOps & Cost",
               f"Multi-provider LLM cost. Financial source selected: mode={source.mode}, "
@@ -1152,8 +1336,12 @@ def bp_finops(ctx: Ctx) -> Board | None:
     money_note = ("Only usage with known input/output prices is included; missing prices "
                   "make this a subtotal, not overall spend." if source.is_subtotal else
                   "Estimate for listed models only; backend completeness is unknown.")
+    if R and source.is_subtotal:
+        money_note = "Recorded subtotal only. Coverage of the full workload is not established."
+    caveat = money_note if inline or source.is_subtotal else ""
+    recorded_amount = "subtotal" if source.is_subtotal else "total"
     b.stat(range_title, ds, spend_range, 6, 5, "currencyUSD",
-            ("Estimated total: aggregate USD/s sampled on a grid of at least 1m "
+            (f"Estimated {recorded_amount}: aggregate USD/s sampled on a grid of at least 1m "
             f"(configured recording cadence {ctx.rules_interval}) × range seconds. "
             "--rules-interval must match the installed rules. Changes within a grid "
             "cell and time-range boundaries are approximate. Missing aggregate "
@@ -1163,11 +1351,11 @@ def bp_finops(ctx: Ctx) -> Board | None:
              if inline else "Total over the dashboard's time range."))
     b.stat(rate_title, ds,
            f"({spend_rate}) * 86400" if spend_rate else None, 6, 5, "currencyUSD",
-           "Projection: instantaneous rate × 86400." + (" " + money_note if inline else ""))
+           "Projection: instantaneous rate × 86400." + (" " + caveat if caveat else ""))
     rr = q.req_rate()
     ratio_panel = b.stat(ratio_title, ds,
                          f"({spend_rate}) / ({rr} > 0)" if spend_rate and rr else None,
-                         6, 5, "currencyUSD", (money_note + " " if inline else "") +
+                         6, 5, "currencyUSD", (caveat + " " if caveat else "") +
                          "No data when the request rate is zero or missing.")
     if ratio_panel:
         # Per-request amounts can be far below one cent.
@@ -1184,9 +1372,11 @@ def bp_finops(ctx: Ctx) -> Board | None:
     region_exprs = [(source.expr(region=r), lbl)
                     for r, lbl in regions]
     region_available = any(e for e, _ in region_exprs)
-    team_available = bool(source.mode == "native" and q.s.group_label and q.spend)
-    input_expr = (q.tokens_rate("input", by=q.s.model_label)
-                  if not team_available and q.s.model_label else None)
+    spend_group = q.spend_group if source.mode == "native" and q.spend else None
+    input_model = getattr(q, "input_model", q.s.model_label)
+    output_model = getattr(q, "output_model", q.s.model_label)
+    input_expr = (q.tokens_rate("input", by=input_model)
+                  if not spend_group and input_model else None)
     if region_available:
         region_title = ("Priced subtotal by provider origin (USD/s)" if source.is_subtotal else
                         "Estimated spend by provider origin (USD/s)" if inline else
@@ -1194,30 +1384,35 @@ def bp_finops(ctx: Ctx) -> Board | None:
         b.ts(region_title, ds, region_exprs, 12, 8,
              "currencyUSD", stacked=True,
              desc=PROVIDER_ORIGIN_NOTE
-             + (" " + money_note if inline else ""))
-    if team_available:
-        b.ts("Spend by team (USD/s)", ds,
-             [(f"sum by({qlbl(q.s.group_label)})(rate({msel(q.spend)}[{RATE}]))",
-               "{{" + q.s.group_label + "}}")], 12, 8, "currencyUSD", stacked=True,
+             + (" " + caveat if caveat else ""))
+    if spend_group:
+        template = "Spend by {label} (USD/s)"
+        title = ("Spend by team (USD/s)" if spend_group == "team" else
+                 ctx.locale_table.get(template, template).format(label=spend_group))
+        b.ts(title, ds,
+             [(f"sum by({qlbl(spend_group)})(rate({msel(q.spend)}[{RATE}]))",
+               "{{" + spend_group + "}}")], 12, 8, "currencyUSD", stacked=True,
              topk=12)
     elif input_expr:
-        b.ts("Input tokens by model (cost proxy)", ds,
-             [(input_expr, "{{" + q.s.model_label + "}}")], 12, 8,
+        title = ("Input tokens by model/s" if getattr(q, "usage_counters", None)
+                 else "Input tokens by model (cost proxy)")
+        b.ts(title, ds,
+             [(input_expr, "{{" + input_model + "}}")], 12, 8,
              "short", stacked=True)
     b.row_break()
-    if q.s.model_label:
-        output_expr = q.tokens_rate("output", by=q.s.model_label)
-        top = (f"topk(10, sum by({qlbl(q.s.model_label)})"
+    if output_model:
+        output_expr = q.tokens_rate("output", by=output_model)
+        top = (f"topk(10, sum by({qlbl(output_model)})"
                f"(increase({msel(q.tok + chr(95) + 'sum')}[$__range])))" if q.s.dialect == "otel_genai" and q.tok
                else None)
         if output_expr:
             b.ts("Output tokens by model/s", ds,
-                 [(output_expr, "{{" + q.s.model_label + "}}")], 12, 8,
+                 [(output_expr, "{{" + output_model + "}}")], 12, 8,
                  "short", stacked=True)
         if top:
             b.table("Top models (tokens, range)", ds, top, 12, 8)
     b.row_break()
-    if inline:
+    if inline or source.is_subtotal:
         b.text("Financial coverage", source.coverage_note(), 24, 6)
     missing_prices = source.unmatched + source.partially_priced
     if missing_prices:
@@ -1239,7 +1434,7 @@ def bp_finops(ctx: Ctx) -> Board | None:
 
 
 def bp_gateway(ctx: Ctx) -> Board | None:
-    q = ctx.primary
+    q = ctx.operational
     if not q:
         return None
     b = Board(det_uid("ai-gateway-operations", scope=ctx.uid_scope), "AI · Gateway Operations",
@@ -1248,12 +1443,13 @@ def bp_gateway(ctx: Ctx) -> Board | None:
     ds = q.s.ds_uid
     b.add_model_variable(q, ctx.locale_table)
     sel = b.model_sel(q)
+    latency_sel = sel if getattr(q, "latency_model", q.s.model_label) == q.s.model_label else ""
     ratio = q.error_ratio()
     b.stat("Availability (1 − error ratio)", ds,
            f"1 - ({ratio})" if ratio else None, 6, 5, "percentunit")
     b.stat("Requests/s", ds, q.req_rate(sel=sel), 6, 5, "reqps")
     dur = getattr(q, "dur", None)
-    b.stat("Latency p95", ds, q.pXX(dur, 0.95, sel) if dur else None, 6, 5, "s")
+    b.stat("Latency p95", ds, q.pXX(dur, 0.95, latency_sel) if dur else None, 6, 5, "s")
     ttft = getattr(q, "ttft", None)
     b.stat("TTFT p95 (server)", ds, q.pXX(ttft, 0.95) if ttft else None, 6, 5, "s",
            "Time-to-first-token: the first sign of saturation.")
@@ -1264,8 +1460,8 @@ def bp_gateway(ctx: Ctx) -> Board | None:
              12, 8, "reqps", stacked=True)
     if dur:
         b.ts("Latency p50 / p95 / p99", ds,
-             [(q.pXX(dur, 0.50, sel), "p50"), (q.pXX(dur, 0.95, sel), "p95"),
-              (q.pXX(dur, 0.99, sel), "p99")], 12, 8, "s",
+             [(q.pXX(dur, 0.50, latency_sel), "p50"), (q.pXX(dur, 0.95, latency_sel), "p95"),
+              (q.pXX(dur, 0.99, latency_sel), "p99")], 12, 8, "s",
              exemplar=ctx.exemplars,
              trace_link=tempo_link(ctx.tempo, '{span.gen_ai.operation.name="chat"}',
                                    "Traces of slow requests", ctx.major),
@@ -1277,8 +1473,8 @@ def bp_gateway(ctx: Ctx) -> Board | None:
              [(q.err_rate(by=q.error_label), "{{" + q.error_label + "}}")], 12, 8, "short")
     elif q.err_rate():
         b.ts("Errors/s", ds, [(q.err_rate(), "errors")], 12, 8, "short")
-    if q.s.dialect == "litellm" and getattr(q, "remaining_req", None):
-        provider = q.s.provider_label or "api_provider"
+    if q.s.dialect == "litellm" and q.remaining_req and q.quota_provider:
+        provider = q.quota_provider
         b.ts("Remaining quota (min per provider)", ds,
              [(f"min by({qlbl(provider)})({msel(q.remaining_req)})",
                "{{" + provider + "}}")], 12, 8, "short",
@@ -1292,8 +1488,11 @@ def bp_gateway(ctx: Ctx) -> Board | None:
 
 
 def bp_agents(ctx: Ctx) -> Board | None:
-    q = ctx.q.get("otel_genai")
-    if not q or not q.dur or not q.operation_label:
+    if ctx.ambiguous_traffic and ctx.operational_source["dialect"] == "otel_genai":
+        return None
+    usage = ctx.inference_usage
+    q = usage if usage and usage.req_rate() and usage.operation_label else ctx.q.get("otel_genai")
+    if not q or not q.req_rate() or not q.operation_label:
         return None
     b = Board(det_uid("ai-agents-rag", scope=ctx.uid_scope), "AI · Agents & RAG",
               "Agentic workflows: invocations, tools, tokens per agent, traces. "
@@ -1330,6 +1529,12 @@ def bp_agents(ctx: Ctx) -> Board | None:
         b.ts("Tokens per agent/s", ds,
              [(f"sum by({qlbl(q.agent_label)})(rate({msel(q.tok + '_sum')}[{RATE}]))",
                "{{" + q.agent_label + "}}")], 12, 8, "short", stacked=True, topk=12)
+    if q is ctx.inference_usage:
+        for direction, agent in q.usage_agents.items():
+            if agent:
+                title = "Input tokens per agent/s" if direction == "input" else "Output tokens per agent/s"
+                b.ts(title, ds, [(q.tokens_rate(direction, by=agent), "{{" + agent + "}}")],
+                     12, 8, "short", topk=12)
     if q.hist_operation_label:
         b.ts("Embeddings latency p95 (RAG pipeline)", ds,
              [(q.pXX(q.dur, 0.95, f'{{{qlbl(q.hist_operation_label)}="embeddings"}}'), "p95 embeddings")],
@@ -1362,7 +1567,9 @@ def _new_adopters(counter: str, label: str) -> str:
 
 
 def bp_adoption(ctx: Ctx) -> Board | None:
-    q = ctx.primary
+    if ctx.ambiguous_traffic:
+        return None
+    q = ctx.operational or ctx.q.get("otel_genai")
     if not q:
         return None
     b = Board(det_uid("ai-adoption", scope=ctx.uid_scope), "AI · Internal Adoption",
@@ -1371,7 +1578,7 @@ def bp_adoption(ctx: Ctx) -> Board | None:
     ds, g = q.s.ds_uid, q.s.group_label
     rr_by_g = q.req_rate(by=g) if g else None
     base_cnt = None
-    if q.s.dialect == "otel_genai" and getattr(q, "dur", None):
+    if q.s.dialect == "otel_genai" and q.req_rate():
         base_cnt = f"{q.dur}_count"
     elif q.s.dialect == "litellm" and getattr(q, "req", None):
         base_cnt = q.req
@@ -1404,6 +1611,24 @@ def bp_adoption(ctx: Ctx) -> Board | None:
     if g and q.s.dialect == "otel_genai" and q.tok:
         b.table("Top consumers (tokens, range)", ds,
                 f"topk(15, sum by({qlbl(g)})(increase({msel(q.tok + chr(95) + 'sum')}[$__range])))", 24, 9)
+    usage = ctx.inference_usage
+    if usage:
+        uid = usage.s.ds_uid
+        note = ("OTel source {uid}. Verify the producer version and token units. Expected totals include input cache and output reasoning tokens. "
+                "Only observed inference counters are shown. Missing values are unknown.")
+        desc = ctx.locale_table.get(note, note).format(uid=html.escape(uid))
+        if usage.token_format == "mixed":
+            warning = "Legacy histograms are excluded. Check coverage during migration."
+            desc += " " + ctx.locale_table.get(warning, warning)
+        b.ts("Inference tokens/s", uid, [(usage.tokens_rate(d), d) for d in usage.usage_counters],
+             24, 8, "short", desc=desc)
+        label = usage.s.group_label or usage.s.model_label
+        if label:
+            for direction in usage.usage_counters:
+                title = "Input tokens/s by {label}" if direction == "input" else "Output tokens/s by {label}"
+                b.ts(ctx.locale_table.get(title, title).format(label=label), uid,
+                     [(usage.tokens_rate(direction, by=label), "{{" + label + "}}")],
+                     24 // len(usage.usage_counters), 8, "short", topk=12, desc=desc)
     return b
 
 
@@ -1660,7 +1885,7 @@ def bp_governance(ctx: Ctx) -> Board:
         _, panel_title, md, h = FRAMEWORKS[f]
         b.text(panel_title, md(), 24, h)
     reference_count = len(b.d["panels"])
-    q = ctx.primary
+    q = None if ctx.ambiguous_traffic else ctx.primary
     if q:
         ds = q.s.ds_uid
         regions = [("eu", "EU share"), ("us", "US share"), ("asia", "Asia share")]
@@ -1717,11 +1942,31 @@ def bp_quality(ctx: Ctx) -> Board | None:
     b = Board(det_uid("ai-quality-evals", scope=ctx.uid_scope), "AI · Quality & Evaluations",
               "Evaluation scores, guardrails and quality drift. Healthy latency "
               "does not imply correct output. Generated by grafana-llmops-forge.", ["quality", "evals"])
-    ml = qe.s.model_label
     sb = qe.s.find("score", "_bucket") or qe.s.find("evaluation", "_bucket")
     score = sb or qe.s.find("score") or qe.s.find("evaluation")
     guard = qe.s.find("guard") or qe.s.find("blocked")
-    if score:
+    ml, mixed, split = qe.s.score_scope(score) if score else (None, False, None)
+    if mixed:
+        # Don't compare judges or rubrics on a shared scale. Grouping by model
+        # alone would pool the same heterogeneous series as a global statistic.
+        if split:
+            label, legend = qlbl(split), "{{" + split + "}}"
+            if sb:
+                buckets = f"sum by(le,{label})(rate({msel(sb)}[{RATE}]))"
+                b.ts("Median score by evaluator", ds,
+                     [(f"histogram_quantile(0.5, {buckets})", legend)])
+                b.ts("Low decile (p10) by evaluator", ds,
+                     [(f"histogram_quantile(0.1, {buckets})", legend)])
+            else:
+                b.ts("Mean score by evaluator", ds,
+                     [(f"avg by({label})({msel(score)})", legend)])
+                b.ts("Minimum score by evaluator", ds,
+                     [(f"min by({label})({msel(score)})", legend)])
+        b.text("Evaluator scope",
+               "Scores from different evaluators are not comparable. The global quality alert "
+               "and pooled model scores are omitted. Use a single evaluator and verify its "
+               "scale before setting a threshold.", 24, 4)
+    elif score:
         base = score[:-len("_bucket")] if score.endswith("_bucket") else score
         is_hist = f"{base}_bucket" in names
         avg = (f"histogram_quantile(0.5, sum by(le)(rate({msel(base + '_bucket')}[{RATE}])))"
@@ -1739,7 +1984,7 @@ def bp_quality(ctx: Ctx) -> Board | None:
                f"sum(rate({msel(guard)}[{RATE}]))" if guard.endswith("_total")
                else f"sum({msel(guard)})", 6, 5, "short")
     b.row_break()
-    if score and ml:
+    if score and ml and not mixed:
         base = score[:-len("_bucket")] if score.endswith("_bucket") else score
         if f"{base}_bucket" in names:
             b.ts("Score by model (p50)", ds,
@@ -1809,7 +2054,7 @@ def build_alerts(ctx: Ctx, folder_uid: str, daily_budget: float,
     tard sur les pannes lentes et trop souvent sur les pics inoffensifs."""
     alert_rules, org = [], ctx.org_id
     source = ctx.require_financial_source()
-    q = ctx.primary
+    q = ctx.operational
     if not 0 < slo_target < 1:
         raise ValueError("--slo-target must be strictly between 0 and 1")
     # Keep the requested precision even for targets above 99.99%.
@@ -1882,7 +2127,7 @@ def build_alerts(ctx: Ctx, folder_uid: str, daily_budget: float,
     qe = ctx.q.get("evals")
     if qe:
         sc = (qe.s.find("score", "_bucket") or qe.s.find("evaluation", "_bucket"))
-        if sc:
+        if sc and qe.s.score_scope(sc)[0]:
             base = sc[:-len("_bucket")]
             alert_rules.append(_rule(
                 "llm-quality-drop", "LLM · Evaluation score p50 below 0.7",
@@ -2156,7 +2401,10 @@ def main() -> int:
         print(f"[fail] inventory/datasource validation: {e}", file=sys.stderr)
         return 2
     wanted = (list(BLUEPRINTS) if args.blueprints == "auto"
-              else [b.strip() for b in args.blueprints.split(",")])
+              else list(dict.fromkeys(b.strip() for b in args.blueprints.split(","))))
+    if not all(name in BLUEPRINTS for name in wanted):
+        print("[fail] Unknown blueprint. Choose auto or " + ", ".join(BLUEPRINTS), file=sys.stderr)
+        return 2
     financial_requested = "finops" in wanted or args.with_alerts
 
     capability_dir = (os.path.dirname(os.path.abspath(args.capability))
@@ -2233,17 +2481,17 @@ def main() -> int:
     ctx.locale_table = load_locale(args.locale)
     boards, skipped, errors = [], [], []
     for name in wanted:
-        fn = BLUEPRINTS.get(name)
-        if not fn:
-            skipped.append((name, "unknown blueprint"))
-            continue
+        fn = BLUEPRINTS[name]
         try:
             board = fn(ctx)
         except ValueError as e:
             print(f"[fail] {e}", file=sys.stderr)
             return 2
         if board is None or not board.d["panels"]:
-            skipped.append((name, "required signals absent from the capability map"))
+            ambiguous = ctx.ambiguous_traffic and (name in ("gateway", "adoption")
+                        or (name == "agents" and ctx.operational_source["dialect"] == "otel_genai"))
+            reason = ctx.operational_source["reason"] if ambiguous else "required signals absent from the capability map"
+            skipped.append((name, reason))
             continue
         errors.extend(validate(board))
         boards.append((name, board))
@@ -2259,11 +2507,29 @@ def main() -> int:
         for _, board in boards:
             board.d = localize(board.d, _loc)
 
-    os.makedirs(args.out_dir, exist_ok=True)
+    try:
+        os.makedirs(args.out_dir, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=args.out_dir, prefix=".forge-") as stage:
+            return _export(args, ctx, client, boards, skipped, freshness, stage)
+    except (OSError, ValueError) as exc:
+        print(f"[fail] could not finish export: {exc}", file=sys.stderr)
+        return 2
+
+
+def _export(args, ctx, client, boards, skipped, freshness, stage):
     operation = "deploy" if args.deploy and not args.dry_run else "generate"
+    required_missing = bool(skipped and args.blueprints != "auto")
     folder_uid = det_uid(args.folder, "fold", args.uid_scope)
     alert_rules = (build_alerts(ctx, folder_uid, args.daily_budget, args.slo_target)
                    if args.with_alerts else [])
+    targets = {name + ".json" for name, _ in boards}
+    if args.export_portable:
+        targets.update(name + ".portable.json" for name, _ in boards)
+    if args.review:
+        targets.add("review.html")
+    targets.update(f"alert_{rule['uid']}.json" for rule in alert_rules)
+    export_state.preflight(args.out_dir, targets, [args.capability, args.registry,
+                                                  args.deployment_inventory])
     budget_uid = det_uid("llm-daily-budget", "alr", args.uid_scope)
     budget_generated = any(rule["uid"] == budget_uid for rule in alert_rules)
     budget_reason = (None if budget_generated else
@@ -2276,7 +2542,9 @@ def main() -> int:
         "version": 2,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "operation": operation,
-        "deployment_status": "success",
+        "deployment_status": "failed" if required_missing else "success",
+        "skipped_blueprints": [{"blueprint": name, "reason": why} for name, why in skipped],
+        "telemetry_gaps": list(ctx.telemetry_gaps),
         "best_effort": args.best_effort,
         "deployed": False,
         "org_id": ctx.org_id,
@@ -2284,6 +2552,7 @@ def main() -> int:
         "folder_title": args.folder,
         "uid_scope": args.uid_scope,
         "financial_source": ctx.financial_manifest(),
+        "operational_source": ctx.operational_source,
         "registry": freshness,
         "configuration_review": "review.html" if args.review else None,
         "deployment_inventory": ctx.deployment_manifest(),
@@ -2299,8 +2568,8 @@ def main() -> int:
         "resources": {
             "folder": {"requested": 1 if operation == "deploy" else 0,
                        "succeeded": 0, "failed": 0, "skipped": 0},
-            "dashboards": {"requested": len(boards), "succeeded": 0,
-                           "failed": 0, "skipped": 0},
+            "dashboards": {"requested": len(boards) + len(skipped), "succeeded": 0,
+                           "failed": 0, "skipped": len(skipped)},
             "alerts": {"requested": len(alert_rules) + int(pause_budget), "succeeded": 0,
                        "failed": 0, "skipped": 0},
         },
@@ -2309,11 +2578,11 @@ def main() -> int:
         "alerts": [],
     }
     for name, board in boards:
-        path = os.path.join(args.out_dir, f"{name}.json")
+        path = os.path.join(stage, f"{name}.json")
         with open(path, "w", encoding="utf-8") as f:
             json.dump(board.d, f, indent=2, ensure_ascii=False)
         if args.export_portable:
-            pp = os.path.join(args.out_dir, f"{name}.portable.json")
+            pp = os.path.join(stage, f"{name}.portable.json")
             with open(pp, "w", encoding="utf-8") as f:
                 json.dump(to_portable(board.d), f, indent=2, ensure_ascii=False)
         manifest["dashboards"].append(
@@ -2321,7 +2590,8 @@ def main() -> int:
              "url": None, "status": "pending" if operation == "deploy" else "succeeded",
              "panels": [{"id": p["id"], "title": p.get("title", ""),
                          "type": p["type"]} for p in board.d["panels"]]})
-        print(f"[ok] {board.d['title']}  ({len(board.d['panels'])} panels) -> {path}")
+        print(f"[ok] {board.d['title']}  ({len(board.d['panels'])} panels) -> "
+              f"{os.path.join(args.out_dir, name + '.json')}")
     manifest["alerts"] = [
         {"uid": rule["uid"], "title": rule["title"],
          "status": "pending" if operation == "deploy" else "succeeded"}
@@ -2336,6 +2606,9 @@ def main() -> int:
         manifest["resources"]["alerts"]["succeeded"] = len(alert_rules)
     for name, why in skipped:
         print(f"[skip] {name}: {why}")
+        if required_missing:
+            manifest["errors"].append({"resource_type": "dashboard", "identifier": name,
+                                       "operation": "generate", "message": why})
 
     def _perm_hint(op, err):
         """Un 403 en production est une question de rôle, pas un bug : le dire."""
@@ -2348,13 +2621,20 @@ def main() -> int:
         return f"{err}"
 
     deploy_exit = 0
-    if operation == "deploy":
+    if operation == "deploy" and required_missing:
+        for stats in manifest["resources"].values():
+            stats["skipped"] = stats["requested"]
+        for entry in manifest["dashboards"] + manifest["alerts"]:
+            entry["status"] = "skipped"
+        if args.with_alerts:
+            manifest["budget_alert"]["result"] = "not_executed"
+    elif operation == "deploy":
         assert client is not None
         try:
             folder = client.ensure_folder(args.folder, folder_uid)
         except (GrafanaError, SystemExit) as e:
             manifest["resources"]["folder"]["failed"] = 1
-            manifest["resources"]["dashboards"]["skipped"] = len(boards)
+            manifest["resources"]["dashboards"]["skipped"] += len(boards)
             manifest["resources"]["alerts"]["skipped"] = len(manifest["alerts"])
             if args.with_alerts:
                 manifest["budget_alert"]["result"] = "not_executed"
@@ -2467,19 +2747,19 @@ def main() -> int:
                          "uid": rule["uid"], "operation": "upsert",
                          "status": getattr(e, "status", 0),
                          "message": _perm_hint("alert", e)})
-                    fb = os.path.join(args.out_dir, f"alert_{rule['uid']}.json")
+                    fb = os.path.join(stage, f"alert_{rule['uid']}.json")
                     with open(fb, "w", encoding="utf-8") as f:
                         json.dump(rule, f, indent=2, ensure_ascii=False)
                     print(f"  [warn] alert '{rule['title']}' not provisioned ({e}); "
-                          f"export: {fb} (manual import possible)")
+                          f"export: {os.path.join(args.out_dir, os.path.basename(fb))} (manual import possible)")
     elif args.with_alerts:
         for rule in alert_rules:
-            fb = os.path.join(args.out_dir, f"alert_{rule['uid']}.json")
+            fb = os.path.join(stage, f"alert_{rule['uid']}.json")
             with open(fb, "w", encoding="utf-8") as f:
                 json.dump(rule, f, indent=2, ensure_ascii=False)
-            print(f"[ok] alert (not deployed) -> {fb}")
+            print(f"[ok] alert (not deployed) -> {os.path.join(args.out_dir, os.path.basename(fb))}")
 
-    rules_path = os.path.join(args.out_dir, "prometheus_rules_llmops.yml")
+    rules_path = os.path.join(stage, "prometheus_rules_llmops.yml")
     _, nprices = emit_recording_rules(ctx, rules_path, args.rules_window,
                                       args.rules_interval)
     manifest["recording_rules"] = {
@@ -2488,19 +2768,13 @@ def main() -> int:
         "dialect": ctx.primary.s.dialect if nprices else None,
     }
     if nprices:
-        print(f"[ok] recording rules ({nprices} prices) -> {rules_path}"
+        print(f"[ok] recording rules ({nprices} prices) -> {os.path.join(args.out_dir, os.path.basename(rules_path))}"
               f"\n     + PrometheusRule CRD -> "
-              f"{os.path.join(os.path.dirname(rules_path) or '.', 'prometheusrule_llmops.yaml')}"
+              f"{os.path.join(args.out_dir, 'prometheusrule_llmops.yaml')}"
               + ("" if ctx.recorded else
                  "\n     copy into Prometheus (rule_files), then rerun "
                  "discover+forge for shorter cost queries; execution still depends "
                  "on series count and the queried window."))
-    else:
-        # Both exports describe this run; do not leave an obsolete Kubernetes
-        # rule behind when pricing or the OTel signal is no longer available.
-        for obsolete in (rules_path, os.path.join(args.out_dir, "prometheusrule_llmops.yaml")):
-            if os.path.exists(obsolete):
-                os.remove(obsolete)
 
     if operation == "deploy" and deploy_exit == 0:
         failed = sum(v["failed"] for v in manifest["resources"].values())
@@ -2510,11 +2784,16 @@ def main() -> int:
             deploy_exit = 4
     if args.review:
         from review import render_review
-        review_path = os.path.join(args.out_dir, "review.html")
+        review_path = os.path.join(stage, "review.html")
         _write_text_atomic(review_path, render_review(boards, manifest, skipped, args.locale))
-        print(f"[ok] Offline configuration review -> {review_path}")
-    _write_text_atomic(os.path.join(args.out_dir, "deploy_manifest.json"),
-                       json.dumps(manifest, indent=2, ensure_ascii=False))
+        print(f"[ok] Offline configuration review -> {os.path.join(args.out_dir, 'review.html')}")
+    export_state.publish(args.out_dir, stage, manifest, BLUEPRINTS, retire=not required_missing)
+    if manifest["preserved_local_edits"]:
+        print("[warn] Excluded locally edited files from this export: "
+              + ", ".join(manifest["preserved_local_edits"]), file=sys.stderr)
+    if required_missing:
+        print("[fail] A required blueprint is unavailable. No deployment was attempted.", file=sys.stderr)
+        return 2
 
     if deploy_exit and not args.best_effort:
         return deploy_exit

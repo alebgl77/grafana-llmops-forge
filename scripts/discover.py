@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from datetime import datetime, timezone
 
@@ -45,15 +46,17 @@ DIALECT_SIGNATURES = {
 }
 
 # Labels de modèle candidats, par dialecte (le premier trouvé gagne).
+OTEL_MODEL_LABELS = ["gen_ai_request_model", "gen_ai.request.model",
+                     "gen_ai_response_model", "gen_ai.response.model", "gen_ai_model"]
 MODEL_LABEL_CANDIDATES = {
-    "otel_genai": ["gen_ai_request_model", "gen_ai.request.model",
-                   "gen_ai_response_model", "gen_ai.response.model", "gen_ai_model"],
+    "otel_genai": OTEL_MODEL_LABELS,
     "litellm":    ["model", "model_group", "litellm_model_name"],
     "vllm":       ["model_name", "model"],
     "tgi":        ["model_id", "model"],
     "ollama":     ["model"],
-    "recorded":   ["gen_ai_request_model", "model"],
-    "evals":      ["gen_ai_request_model", "model", "evaluator"],
+    "recorded":   [*OTEL_MODEL_LABELS, "model"],
+    "evals":      ["gen_ai_request_model", "gen_ai.request.model",
+                   "gen_ai_response_model", "gen_ai.response.model", "model"],
 }
 PROVIDER_LABEL_CANDIDATES = {
     "otel_genai": ["gen_ai_provider_name", "gen_ai.provider.name",
@@ -63,6 +66,11 @@ PROVIDER_LABEL_CANDIDATES = {
 TEAM_LABEL_CANDIDATES = ["team", "team_alias", "service_name", "service.name",
                          "service", "app", "namespace", "job", "hashed_api_key",
                          "end_user"]
+EVALUATOR_LABELS = ("evaluator", "evaluator_name", "gen_ai_evaluation_name",
+                    "gen_ai.evaluation.name")
+RUBRIC_LABELS = ("rubric_version", "rubric.version", "evaluation_version", "evaluator_version",
+                 "gen_ai_evaluation_version", "gen_ai.evaluation.version",
+                 "gen_ai_evaluation_rubric_version", "gen_ai.evaluation.rubric.version")
 
 LOKI_AI_HINT_LABELS = ["service_name", "gen_ai_system", "ai_system", "app", "job"]
 
@@ -78,12 +86,121 @@ OTEL_LABEL_CANDIDATES = {
 }
 
 
+_INFERENCE_COUNTER = re.compile(
+    r"(?:.*_)?gen_ai_client_inference_usage_"
+    r"(input_tokens|output_tokens|cache_read_input_tokens|cache_write_input_tokens|reasoning_output_tokens)"
+    r"(?:_token)?(?:_total)?"
+)
+
+
+def otel_usage_role(metric: str) -> str | None:
+    """Recognize the experimental inference counters, including exporter suffixes."""
+    match = _INFERENCE_COUNTER.fullmatch(metric.replace(".", "_"))
+    if not match:
+        return None
+    return match[1].removesuffix("_tokens").removesuffix("_input").removesuffix("_output")
+
+
+def otel_usage_profile(names) -> tuple[str, dict, list]:
+    """Resolve the same counter inventory in discovery and in saved maps."""
+    counters = {}
+    legacy = False
+    for metric in sorted(set(names)):
+        role = otel_usage_role(metric)
+        if role:
+            counters.setdefault(role, []).append(metric)
+        elif "token_usage" in metric.replace(".", "_") and metric.endswith(("_bucket", "_sum")):
+            legacy = True
+    gaps = []
+    if counters:
+        if legacy:
+            gaps.append("Mixed OTel token formats. Only inference counters are used. "
+                        "Legacy histograms are ignored even for missing directions. Check producer coverage.")
+        gaps.append("OTel inference counters are for throughput only. Verify the producer, version and units. "
+                    "The experimental contract includes cache and reasoning tokens in totals. Inline pricing and cost rules are disabled for this source.")
+        for direction in ("input", "output"):
+            matches = counters.get(direction, [])
+            if not matches:
+                gaps.append(f"No {direction} inference total. This direction remains unknown.")
+            elif len(matches) > 1:
+                gaps.append(f"Ambiguous {direction} inference counters: {matches}. Isolate one producer.")
+    token_format = ("mixed" if legacy else "counters") if counters else ("legacy" if legacy else "none")
+    return token_format, counters, gaps
+
+
 def returned_values_coverage(entry: dict) -> dict:
     """Describe local preservation, not backend exhaustiveness or a time window."""
     return {"scope": "backend_returned_values", "local_truncation": False,
             "backend_completeness": "unknown",
             "counts": {key: len(entry.get(key, [])) for key in
                        ("metric_names", "models_seen", "providers_seen")}}
+
+
+def _groups(label_values, selector):
+    groups = []
+    for label in TEAM_LABEL_CANDIDATES:
+        values = label_values(label, selector)
+        if values and len(values) <= 500:
+            groups.append({"label": label, "cardinality": len(values)})
+    return groups
+
+
+def _litellm_bindings(entry, label_values):
+    """A label on spend may be absent from requests, latency or token counts."""
+    bindings = {}
+    for metric in entry["metric_names"]:
+        if metric.endswith(("_created", "_sum", "_count")):
+            continue
+        name = metric.replace(".", "_")
+        requests = "proxy_total_requests" in name or "litellm_requests_metric" in name
+        latency = metric.endswith("_bucket") and (
+            "request_total_latency" in name or "llm_api_latency" in name)
+        selector = promql_matcher("__name__", "=", metric)
+        observed = {}
+        if requests or "spend" in name:
+            observed["group_labels"] = _groups(label_values, selector)
+        if requests or latency or "input_tokens" in name or "output_tokens" in name:
+            observed["model"] = _first_label(label_values, selector, MODEL_LABEL_CANDIDATES["litellm"])
+        if requests or "remaining_requests" in name:
+            observed["provider"] = _first_label(label_values, selector, PROVIDER_LABEL_CANDIDATES["litellm"])
+        if observed:
+            bindings[metric] = observed
+    return bindings
+
+
+def _first_label(label_values, selector, candidates):
+    for candidate in candidates:
+        if label_values(candidate, selector):
+            return [candidate]
+    return []
+
+
+def _score_bindings(entry, label_values):
+    """Keep evaluator dimensions separate from models. Never store evaluator values."""
+    bindings = {}
+    for metric in entry["metric_names"]:
+        if not ("score" in metric or "evaluation" in metric):
+            continue
+        if metric.endswith(("_sum", "_count", "_created")):
+            continue
+        selector = promql_matcher("__name__", "=", metric)
+        model = next((name for name in MODEL_LABEL_CANDIDATES["evals"]
+                      if label_values(name, selector)), None)
+        # Retain high counts so a large evaluator population cannot be mistaken
+        # for a single scale. The generator limits chart cardinality separately.
+        evaluators = []
+        for label in EVALUATOR_LABELS:
+            values = label_values(label, selector)
+            if values:
+                evaluators.append({"label": label, "cardinality": len(values)})
+        versions = []
+        for label in RUBRIC_LABELS:
+            values = label_values(label, selector)
+            if values:
+                versions.append({"label": label, "cardinality": len(values)})
+        bindings[metric] = {"model": model, "evaluators": evaluators,
+                            "rubric_versions": versions}
+    return bindings
 
 
 def enrich_signal_entry(entry: dict, dialect: str, label_values, sample: str) -> dict:
@@ -93,19 +210,26 @@ def enrich_signal_entry(entry: dict, dialect: str, label_values, sample: str) ->
     bindings preserve unknown ([]) and ambiguous (>1 candidate) observations.
     """
     observed = {}
+    if dialect == "litellm":
+        entry["label_bindings"] = _litellm_bindings(entry, label_values)
+    elif dialect == "evals":
+        entry["score_bindings"] = _score_bindings(entry, label_values)
     if dialect == "otel_genai":
         entry["label_bindings"] = {}
-        entry["binding_gaps"] = []
         names = set(entry.get("metric_names", []))
+        _, counters, entry["binding_gaps"] = otel_usage_profile(names)
+        totals = {m for d in ("input", "output") for m in counters.get(d, [])}
         for metric in entry.get("metric_names", []):
             normalized = metric.replace(".", "_")
             duration = "operation_duration" in normalized and metric.endswith(("_count", "_bucket"))
             tokens = "token_usage" in normalized and metric.endswith("_sum")
-            if not (duration or tokens):
+            counter = metric in totals
+            if not (duration or tokens or counter):
                 continue
             selector = promql_matcher("__name__", "=", metric)
-            roles = ("model", "provider", "operation", "error", "tool") if duration else (
-                "model", "provider", "agent", "token_type")
+            roles = (("model", "provider", "operation", "error", "tool") if duration else
+                     ("model", "provider", "agent") if counter else
+                     ("model", "provider", "agent", "token_type"))
             # Forge resolves histogram families from their bucket member. A
             # standalone summary must not select the dimension used for prices.
             histogram = metric.rsplit("_", 1)[0] + "_bucket" in names
@@ -116,16 +240,12 @@ def enrich_signal_entry(entry: dict, dialect: str, label_values, sample: str) ->
                     vals = label_values(cand, selector)
                     if not vals:
                         continue
-                    if histogram and role in ("model", "provider"):
+                    if (counter or histogram) and role in ("model", "provider"):
                         observed.setdefault(cand, set()).update(vals)
                     if role == "token_type":
                         directions.update(vals)
                     bindings[role].append(cand)
-            bindings["group_labels"] = []
-            for cand in TEAM_LABEL_CANDIDATES:
-                vals = label_values(cand, selector)
-                if vals and len(vals) <= 500:
-                    bindings["group_labels"].append({"label": cand, "cardinality": len(vals)})
+            bindings["group_labels"] = _groups(label_values, selector)
             entry["label_bindings"][metric] = bindings
             required = ("operation", "error") if metric.endswith("_count") else (
                 ("token_type", "agent") if tokens else ())
@@ -156,10 +276,9 @@ def enrich_signal_entry(entry: dict, dialect: str, label_values, sample: str) ->
                 entry[key + "_label"] = cand
                 entry[{"model": "models_seen", "provider": "providers_seen"}[key]] = sorted(vals)
                 break
-    for cand in TEAM_LABEL_CANDIDATES:
-        vals = label_values(cand, sample)
-        if vals and len(vals) <= 500:
-            entry.setdefault("group_labels", []).append({"label": cand, "cardinality": len(vals)})
+    groups = _groups(label_values, sample)
+    if groups:
+        entry["group_labels"] = groups
     entry["discovery_coverage"] = returned_values_coverage(entry)
     return entry
 
@@ -274,7 +393,10 @@ def build_capability_map(client: GrafanaClient, ds_filter: str | None = None,
             f"{len(llm_ds)} datasources portent des signaux LLM ({', '.join(llm_ds)}) : "
             "la forge n'en utilise qu'une par dialecte. Cibler explicitement avec "
             "--datasource <uid|nom> (ex. prod vs staging).")
-    if "recorded" not in dialects and dialects & {"otel_genai", "litellm"}:
+    if "recorded" not in dialects and any(
+        "otel_genai" in sig and otel_usage_profile(sig["otel_genai"]["metric_names"])[0] == "legacy"
+        for sig in cap["signals"].values()
+    ):
         cap["gaps"].append(
             "Recording rules de coût absentes : les panels FinOps composent le coût "
             "à la volée (lent au-delà de ~15 modèles). Installer le fichier "

@@ -5,6 +5,10 @@ capability_map.json
 model_registry.local.json
 generated_dashboards/
 comparison/
+forge-reports/
+reconciliation/
+hosting/
+telemetry-diff/
 selftest_output/
 visual_audit/
 demo/generated/

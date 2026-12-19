@@ -10,14 +10,18 @@ Le token n'est jamais loggé.
 
 from __future__ import annotations
 
+import argparse
 import base64
 import copy
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
+from pathlib import Path
 import re
 import ssl
 import sys
+import tempfile
 import time
 import unicodedata
 import urllib.error
@@ -602,9 +606,242 @@ class GrafanaClient:
         return "paused"
 
 
+_BOARD_NAMES = {
+    "finops": "ai-executive-finops", "gateway": "ai-gateway-operations",
+    "agents": "ai-agents-rag", "adoption": "ai-adoption",
+    "inference": "ai-inference-selfhosted", "governance": "ai-governance-eu-ai-act",
+    "quality": "ai-quality-evals",
+}
+_RULE_NAMES = ("llm-burn-fast", "llm-burn-slow", "llm-signal-lost", "llm-ttft-p95",
+               "llm-daily-budget", "vllm-kv-cache", "llm-quality-drop")
+
+
+class SnapshotError(ValueError):
+    """Only fixed messages, safe to show without logging server responses."""
+
+
+def _require(condition, message):
+    if not condition:
+        raise SnapshotError(message)
+
+
+def _read_export(path):
+    from export_state import _regular
+
+    def unique_keys(pairs):
+        data = dict(pairs)
+        _require(len(data) == len(pairs), "duplicate JSON key")
+        return data
+
+    _require(_regular(path), "expected a regular export file")
+    raw = path.read_bytes()
+    obj = json.loads(raw, object_pairs_hook=unique_keys)
+    _require(isinstance(obj, dict), "expected a JSON object")
+    return obj, hashlib.sha256(raw).hexdigest()
+
+
+def _check_board(board, uid, blueprint):
+    _require(isinstance(board, dict) and board.get("uid") == uid
+             and isinstance(board.get("tags"), list) and "llmops-forge" in board["tags"]
+             and set(_BOARD_NAMES).intersection(board["tags"]) == {blueprint}
+             and isinstance(board.get("panels"), list) and board["panels"]
+             and all(isinstance(panel, dict) and isinstance(panel.get("type"), str)
+                     and panel["type"] for panel in board["panels"])
+             and isinstance(board.get("title"), str) and board["title"],
+             "dashboard identity or content could not be verified")
+
+
+def _snapshot_plan(path):
+    """Validate every requested UID and file before making any HTTP requests."""
+    manifest, digest = _read_export(path)
+    _require(manifest["schema"] == "grafana-llmops-forge/deployment-manifest"
+             and manifest["version"] == 2 and manifest["operation"] == "generate"
+             and manifest["deployment_status"] == "success" and manifest["deployed"] is False
+             and not manifest["errors"] and isinstance(manifest["export_sha256"], dict),
+             "use a successful local generation with export checksums")
+    org, scope = manifest["org_id"], manifest["uid_scope"]
+    title, folder = manifest["folder_title"], manifest["folder_uid"]
+    _require(type(org) is int and org > 0 and (scope is None or isinstance(scope, str))
+             and isinstance(title, str) and title.strip() and folder == det_uid(title, "fold", scope),
+             "invalid organization or folder scope")
+    rules = {det_uid(name, "alr", scope): name for name in _RULE_NAMES}
+    _require(len(rules) == len(_RULE_NAMES), "alert UID collision")
+
+    def identity(uid):
+        return {"uid": uid, "folderUID": folder, "orgID": org, "ruleGroup": "llmops-slo",
+                "labels": {"origin": "llmops-forge",
+                           "llmops_rule_identity": alert_logical_identity(rules[uid])}}
+
+    skipped = [item["blueprint"] for item in manifest["skipped_blueprints"]]
+    _require(len(set(skipped)) == len(skipped) and set(skipped) <= set(_BOARD_NAMES),
+             "invalid skipped dashboard inventory")
+    targets, files, seen = [], set(), set()
+    for group, expected in (("folder", 0), ("dashboards", len(skipped)), ("alerts", 0)):
+        counts = manifest["resources"][group]
+        entries = [] if group == "folder" else manifest[group]
+        _require(isinstance(entries, list) and all(type(counts[k]) is int for k in
+                 ("succeeded", "failed", "skipped", "requested")) and counts["skipped"] == expected
+                 and counts["succeeded"] == len(entries) and counts["requested"] == len(entries) + expected
+                 and counts["failed"] == 0, "inconsistent resource inventory")
+    for kind in ("dashboard", "alert"):
+        for item in manifest[kind + "s"]:
+            uid = item["uid"]
+            _require(item["status"] == "succeeded" and uid not in seen and "action" not in item,
+                     "duplicate, failed or unexpected resource")
+            seen.add(uid)
+            if kind == "dashboard":
+                name = item["blueprint"]
+                _require(name in _BOARD_NAMES and name not in skipped
+                         and uid == det_uid(_BOARD_NAMES[name], scope=scope),
+                         "dashboard UID outside scope")
+                filename = name + ".json"
+            else:
+                _require(uid in rules, "alert UID outside scope")
+                filename = f"alert_{uid}.json"
+            desired, checksum = _read_export(path.parent / filename)
+            _require(checksum == manifest["export_sha256"][filename] and desired["title"] == item["title"],
+                     "export differs from manifest")
+            files.add(filename)
+            if kind == "dashboard":
+                _check_board(desired, uid, name)
+            else:
+                _require(type(desired["orgID"]) is int, "invalid alert organization")
+                _assert_alert_ownership(desired, identity(uid))
+            targets.append((kind, uid, desired, name if kind == "dashboard" else None))
+    _require(files == {f for f in manifest["export_sha256"]
+                       if f.endswith(".json") and not f.endswith(".portable.json")},
+             "incomplete resource inventory")
+    budget = manifest["budget_alert"]
+    uid = det_uid("llm-daily-budget", "alr", scope)
+    _require(budget["uid"] == uid and type(budget["org_id"]) is int and budget["org_id"] == org
+             and budget["folder_uid"] == folder
+             and budget["action"] in ("upsert", "pause", "not_requested")
+             and (budget["action"] == "upsert") == (uid in seen)
+             and (budget["action"] != "not_requested" or not manifest["alerts"]),
+             "inconsistent budget scope or action")
+    if budget["action"] == "pause":
+        targets.append(("alert", uid, identity(uid), "pause"))
+    return org, folder, title, digest, targets
+
+
+def _current(client, path):
+    try:
+        data = client.get(path)
+    except GrafanaError as exc:
+        if exc.status == 404:
+            return None
+        raise
+    _require(isinstance(data, dict), "invalid Grafana resource response")
+    return data
+
+
+def _snapshot_resources(client, folder, title, targets):
+    existing = _current(client, "/api/folders/" + folder)
+    if existing is not None:
+        _require(existing.get("uid") == folder and existing.get("title") == title
+                 and not existing.get("parentUid"), "folder identity mismatch")
+        existing = {k: existing[k] for k in ("uid", "title", "id", "version") if k in existing}
+    yield {"kind": "folder", "uid": folder, "before": existing,
+           "action": "create" if existing is None else "unchanged"}
+    for kind, uid, desired, extra in targets:
+        dashboard = kind == "dashboard"
+        path = "/api/dashboards/uid/" if dashboard else "/api/v1/provisioning/alert-rules/"
+        before = _current(client, path + uid)
+        pause = not dashboard and extra == "pause"
+        action = "absent" if pause else "create"
+        if before is not None:
+            _require(existing is not None, "found resource without its expected folder")
+            if dashboard:
+                _require(before["meta"]["folderUid"] == folder, "dashboard folder mismatch")
+                before = before["dashboard"]
+                _check_board(before, uid, extra)
+            else:
+                _require(type(before["orgID"]) is int, "invalid alert organization")
+                # All Forge rules need the same complete provisioning response for rollback.
+                _assert_budget_response(before, desired)
+                _require(all(isinstance(q.get("refId"), str) and q["refId"]
+                             and isinstance(q.get("datasourceUid"), str) and q["datasourceUid"]
+                             and isinstance(q.get("model"), dict) and q["model"] for q in before["data"])
+                         and before["condition"] in {q["refId"] for q in before["data"]},
+                         "alert query or evaluation condition is incomplete")
+                desired = dict(desired, isPaused=before["isPaused"] if _is_forge_budget(desired) else False)
+            ignored = {"id", "version"} if dashboard else {"id", "updated", "provenance"}
+            changed = any(k not in before or k not in desired or before[k] != desired[k]
+                          for k in (before.keys() | desired.keys()) - ignored)
+            action = "update" if changed else "unchanged"
+            if pause:
+                action = "unchanged" if before["isPaused"] else "pause"
+        yield {"kind": kind, "uid": uid, "before": before, "action": action}
+
+
+def snapshot(path, directory):
+    """Read only the scoped resources in a local Forge plan and save their prior state."""
+    _require(not any(p.drive.startswith("\\\\") for p in (path, directory)), "use local files")
+    output = directory.resolve()
+    _require(not os.path.lexists(directory) and output.parent.is_dir()
+             and not output.is_relative_to(Path(__file__).resolve().parents[1])
+             and not output.is_relative_to(path.parent.resolve()),
+             "use a new directory outside the project and export, under an existing private parent")
+    org, folder, title, checksum, targets = _snapshot_plan(path)
+    client = GrafanaClient()
+    address = urllib.parse.urlsplit(client.base)
+    _require(address.username is None and not address.query and not address.fragment,
+             "use a Grafana URL without credentials, query or fragment")
+    scheme, host, port = client._origin
+    authority = f"[{host}]" if ":" in host else host
+    instance = f"{scheme}://{authority}:{port}{address.path.rstrip('/')}"
+    # This one-use client must confirm an exact integer, without coercing booleans or floats.
+    client._scoped_org_id = org
+    effective = client.get("/api/org")
+    _require(isinstance(effective, dict) and type(effective.get("id")) is int and effective["id"] == org,
+             "Grafana did not confirm the requested organization")
+    rows = list(_snapshot_resources(client, folder, title, targets))
+    payload = json.dumps({"schema": "grafana-llmops-forge/snapshot", "version": 1,
+                          "captured_at": datetime.now(timezone.utc).isoformat(),
+                          "instance_sha256": hashlib.sha256(instance.encode()).hexdigest(),
+                          "org_id": org, "folder_uid": folder, "manifest_sha256": checksum,
+                          "resources": rows}, indent=2, allow_nan=False)
+    secrets = (client.token, client.password, client._headers()["Authorization"].split(" ", 1)[1])
+    _require(not any(s and json.dumps(s)[1:-1] in payload for s in secrets)
+             and not re.search(r'(?i)"(?:authorization|(?:access[_-]?)?token|password|api[_-]?key|secret|secureJsonData)"\s*:'
+                               r'|[?&](?:access[_-]?token|token|api[_-]?key|password)='
+                               r'|(?:Bearer\s+|glsa_|glc_)[a-z0-9._/-]+', payload),
+             "possible credentials in resource content, refusing to save")
+    output.mkdir(mode=0o700)
+    try:
+        with tempfile.TemporaryDirectory(dir=output) as stage:
+            with tempfile.NamedTemporaryFile(dir=stage, delete=False) as stream:
+                stream.write((payload + "\n").encode())
+            Path(stream.name).replace(output / "snapshot.json")
+    except OSError:
+        output.rmdir()
+        raise
+    for row in rows:
+        print(f"{row['action']:9} {row['kind']:9} {row['uid']}")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Inspect Grafana or snapshot a generated Forge plan.")
+    parser.add_argument("--snapshot", type=Path, metavar="MANIFEST")
+    parser.add_argument("--out-dir", type=Path, metavar="DIR")
+    args = parser.parse_args(argv)
+    if bool(args.snapshot) != bool(args.out_dir):
+        parser.error("--snapshot and --out-dir must be used together")
+    if not args.snapshot:
+        c = GrafanaClient()
+        print(json.dumps({"version": c.version(), "edition": c.edition(),
+                          "namespace": c.namespace(),
+                          "resource_api": c.has_resource_api()}, indent=2), file=sys.stdout)
+        return
+    try:
+        snapshot(args.snapshot, args.out_dir)
+    except SnapshotError as exc:
+        parser.error(str(exc))
+    except GrafanaError as exc:
+        parser.error(f"Grafana read or ownership check failed (HTTP {exc.status})")
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError):
+        parser.error("could not validate the plan, read Grafana resources or write the snapshot")
+
+
 if __name__ == "__main__":
-    c = GrafanaClient()
-    print(json.dumps({"version": c.version(), "edition": c.edition(),
-                      "namespace": c.namespace(),
-                      "resource_api": c.has_resource_api()},
-                     indent=2), file=sys.stdout)
+    main()
