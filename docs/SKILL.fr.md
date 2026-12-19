@@ -105,9 +105,9 @@ python3 scripts/forge_dashboards.py --capability capability_map.json \
 
 Les ressources utilisent le dossier dédié et des UIDs déterministes.
 Pour plusieurs dossiers gérés indépendamment, fixer un `--uid-scope` stable.
-Expliquer le retour arrière avant déploiement : le client ne supprime rien ;
-l'exploitant peut supprimer le dossier créé et retirer séparément les règles
-Prometheus. Ne pas toucher aux ressources préexistantes hors de ce périmètre.
+Avant toute écriture, exécuter `python3 scripts/grafana_client.py --snapshot generated_dashboards/deploy_manifest.json --out-dir ../forge-snapshot-001` après une simulation réussie. Vérifier l’instance, l’organisation, le dossier et les UID. Choisir un répertoire privé neuf hors du projet. Restaurer les versions précédentes pour les mises à jour et examiner chaque création avec son propriétaire. Écarter toute suppression par titre de dossier. Gérer les règles Prometheus séparément.
+
+`python3 scripts/pr_report.py --demo` reproduit quatre scénarios synthétiques indépendants. Pour les données réelles, [configurer les contrôles](../references/pr_report.md) et distinguer un changement de télémétrie, un écart entre tentatives et une hypothèse de coût GPU. Une règle de coût marquée `llm:forge_cost:incomplete` ne rend pas le budget global admissible.
 
 Lire le manifeste de déploiement v2 et les statuts par ressource.
 `--best-effort` peut assouplir le code retour ; il ne transforme pas un résultat

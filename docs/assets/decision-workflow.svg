@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800" viewBox="0 0 1280 800" role="img" aria-labelledby="title desc" font-family="Arial, Helvetica, sans-serif">
+  <title id="title">How Forge checks a pull request</title>
+  <desc id="desc">Forge recomputes selected telemetry, task and cost checks from raw inputs. An unfavorable check blocks the change. All selected checks must be favorable to pass. Other cases need review. The optional GPU estimate and local dashboard exports stay outside the gate. The report never deploys changes.</desc>
+  <rect width="1280" height="800" fill="#0d1117"/>
+  <text x="40" y="58" fill="#e6edf3" font-size="35" font-weight="700">What can block a pull request?</text>
+  <text x="40" y="96" fill="#b0bac5" font-size="22">Select checks for this change. Each check uses its own local inputs.</text>
+
+  <g fill="#b0bac5" font-size="17" font-weight="700" letter-spacing="2">
+    <text x="40" y="158">OPERATIONAL CHECKS</text>
+    <text x="752" y="158">PULL REQUEST REPORT</text>
+  </g>
+  <g fill="none" stroke="#79c0ff" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M650 234 H687 Q700 234 700 247 V473 Q700 486 687 486 H650 M650 360 H746"/>
+    <path d="M736 352 L746 360 L736 368"/>
+    <circle cx="700" cy="360" r="4" fill="#79c0ff"/>
+  </g>
+
+  <g fill="#161b22" stroke="#3d4856">
+    <rect x="40" y="180" width="610" height="108" rx="10"/>
+    <rect x="40" y="306" width="610" height="108" rx="10"/>
+    <rect x="40" y="432" width="610" height="108" rx="10"/>
+  </g>
+  <path d="M40 196 V272 M40 322 V398 M40 448 V524" stroke="#79c0ff" stroke-width="4"/>
+  <g fill="#e6edf3" font-size="21">
+    <text x="64" y="214" font-weight="700" fill="#79c0ff">telemetry_diff.py</text>
+    <text x="64" y="245">Compare v2 capability maps before and after an OTel</text>
+    <text x="64" y="271">migration. Find lost panels and alerts.</text>
+
+    <text x="64" y="340" font-weight="700" fill="#79c0ff">compare_runs.py</text>
+    <text x="64" y="371">Pair tasks across runs. Compare cost per success</text>
+    <text x="64" y="397">at the same quality threshold and deadline.</text>
+
+    <text x="64" y="466" font-weight="700" fill="#79c0ff">reconcile_costs.py</text>
+    <text x="64" y="497">Match provider, gateway and telemetry charges</text>
+    <text x="64" y="523">per attempt, including failures and retries.</text>
+  </g>
+
+  <rect x="752" y="180" width="488" height="360" rx="10" fill="#161b22" stroke="#ff9830" stroke-width="2"/>
+  <text x="778" y="218" fill="#ffaf60" font-size="24" font-weight="700">pr_report.py</text>
+  <text x="778" y="252" fill="#e6edf3" font-size="21">Recompute checks from raw inputs.</text>
+  <path d="M778 277 H1214 M778 440 H1214" stroke="#3d4856"/>
+  <g font-size="20" font-weight="700">
+    <text x="778" y="315" fill="#ff998b">BLOCK</text>
+    <text x="778" y="366" fill="#70dbb1">PASS</text>
+    <text x="778" y="417" fill="#ffcf77">REVIEW</text>
+  </g>
+  <g fill="#e6edf3" font-size="20">
+    <text x="890" y="315">Any check is unfavorable.</text>
+    <text x="890" y="366">All selected checks are favorable.</text>
+    <text x="890" y="417">Evidence is inconclusive or absent.</text>
+    <text x="778" y="478">GitHub Actions shows aggregate results.</text>
+    <text x="778" y="510">The report never deploys changes.</text>
+  </g>
+
+  <path d="M40 580 H1240" stroke="#3d4856"/>
+  <text x="40" y="619" fill="#b0bac5" font-size="17" font-weight="700" letter-spacing="2">OUTSIDE THE CI DECISION</text>
+  <g fill="#161b22" stroke="#3d4856">
+    <rect x="40" y="642" width="588" height="118" rx="10"/>
+    <rect x="652" y="642" width="588" height="118" rx="10"/>
+  </g>
+  <g font-size="21">
+    <text x="64" y="678" fill="#ffaf60" font-weight="700">hosting_scenario.py</text>
+    <text x="64" y="710" fill="#e6edf3">Estimate API and GPU costs per success.</text>
+    <text x="64" y="738" fill="#b0bac5">Optional in the summary. Excluded from the gate.</text>
+    <text x="676" y="678" fill="#79c0ff" font-weight="700">export_state.py</text>
+    <text x="676" y="710" fill="#e6edf3">Publish staged dashboard exports locally.</text>
+    <text x="676" y="738" fill="#b0bac5">Record SHA-256 digests in the export manifest.</text>
+  </g>
+</svg>

@@ -34,6 +34,26 @@ jobs:
           python tests/burn_alert_recovery_e2e.py --selftest
       - name: Offline paired comparison and decision thresholds
         run: python tests/compare_invariants.py
+      - name: Telemetry migrations, export recovery and economic decisions
+        run: |
+          python tests/operational_invariants.py
+          python tests/recording_coverage_invariants.py
+          python tests/export_invariants.py
+          python tests/otel_counters_invariants.py
+          python tests/telemetry_diff_invariants.py
+          python tests/reconcile_invariants.py
+          python tests/hosting_invariants.py
+          python tests/pr_report_invariants.py
+          python tests/snapshot_invariants.py
+      - name: Preview the synthetic migration and cost decisions
+        if: matrix.python == '3.13' && github.event_name == 'pull_request'
+        run: python -I scripts/pr_report.py --demo --github-summary
+      - name: Exercise the composite action on the reconciled example
+        if: matrix.python == '3.13'
+        uses: ./
+        with:
+          reconciliation: references/reconciliation.example.json
+          gate: 'true'
       - name: Cross-file visual and capture identity contracts
         run: |
           python tests/dashboard_layout_invariants.py
@@ -47,7 +67,7 @@ jobs:
         if: matrix.python == '3.13'
         run: |
           pip install --quiet yamllint==1.38.0
-          yamllint demo/ .github/
+          yamllint demo/ .github/ action.yml
           PROM_VER=3.14.0
           BASE=https://github.com/prometheus/prometheus/releases/download
           curl -sL "${BASE}/v${PROM_VER}/prometheus-${PROM_VER}.linux-amd64.tar.gz" -o p.tgz
@@ -72,6 +92,7 @@ jobs:
           python tests/financial_coverage_invariants.py
           python tests/p1_financial_invariants.py --promtool ./prometheus-3.14.0.linux-amd64/promtool
           python tests/p1_telemetry_invariants.py --promtool ./prometheus-3.14.0.linux-amd64/promtool
+          python tests/otel_counters_invariants.py --promtool ./prometheus-3.14.0.linux-amd64/promtool
 
       - name: Quality statistics retain their meaning in English and French
         if: matrix.python == '3.13'
@@ -156,7 +177,11 @@ jobs:
       - name: Audit harness
         run: python tests/audit_harness.py
       - name: Offline comparison is portable
-        run: python tests/compare_invariants.py
+        run: |
+          python tests/compare_invariants.py
+          python tests/pr_report_invariants.py
+          python tests/export_invariants.py
+          python tests/snapshot_invariants.py
       - name: Live gate and controlled datasource are portable
         run: |
           python tests/live_query_gate_invariants.py
@@ -256,7 +281,7 @@ jobs:
         env: {GRAFANA_URL: "http://localhost:3000", GRAFANA_USER: admin, GRAFANA_PASSWORD: admin}
         run: |
           python - <<'PY'
-          import base64, copy, json, pathlib, subprocess, sys, urllib.request
+          import base64, copy, json, pathlib, subprocess, sys, tempfile, urllib.request
 
           auth = base64.b64encode(b"admin:admin").decode()
           def get(path):
@@ -297,11 +322,29 @@ jobs:
               capability = root / (stage + ".json")
               capability.write_text(json.dumps(cap), encoding="utf-8")
               out = root / stage
-              subprocess.run([
+              command = [
                   sys.executable, "scripts/forge_dashboards.py", "--capability", str(capability),
-                  "--blueprints", "finops", "--cost-mode", "inline", "--deploy", "--with-alerts",
+                  "--blueprints", "finops", "--cost-mode", "inline", "--with-alerts", "--org-id", str(org_id),
                   "--folder", "Forge CI budget lifecycle", "--uid-scope", "ci-budget-lifecycle",
-                  "--out-dir", str(out)], check=True)
+                  "--out-dir", str(out)]
+              if stage == "partial":
+                  # Back up only the test targets before pausing an existing budget.
+                  subprocess.run(command + ["--dry-run"], check=True)
+                  with tempfile.TemporaryDirectory() as parent:
+                      dest = pathlib.Path(parent) / "snapshot"
+                      subprocess.run([sys.executable, "scripts/grafana_client.py", "--snapshot",
+                                      str(out / "deploy_manifest.json"), "--out-dir", str(dest)], check=True)
+                      saved = json.loads((dest / "snapshot.json").read_text(encoding="utf-8"))
+                      rows = {r["uid"]: r for r in saved["resources"]}
+                      board_uid = first["dashboards"][0]["uid"]
+                      assert set(rows) == {board_uid, budget_uid, folder_uid}
+                      assert saved["org_id"] == org_id and saved["folder_uid"] == folder_uid
+                      assert rows[budget_uid]["action"] == "pause"
+                      assert rows[budget_uid]["before"] == get(endpoint + "/" + budget_uid)
+                      assert rows[board_uid]["before"] == get("/api/dashboards/uid/" + board_uid)["dashboard"]
+                      assert get(endpoint + "/" + budget_uid)["isPaused"] is False
+                      assert_unrelated_unchanged(budget_uid)
+              subprocess.run(command + ["--deploy"], check=True)
               manifest = json.loads((out / "deploy_manifest.json").read_text(encoding="utf-8"))
               assert manifest["deployment_status"] == "success" and not manifest["errors"], stage
               assert manifest["deployed"] and manifest["uid_scope"] == "ci-budget-lifecycle", stage

@@ -12,6 +12,8 @@ sans Forge Cloud obligatoire.
 
 ## Version publiée, intégration et propositions
 
+Sur `main`, la [synthèse CI](../references/pr_report.md) regroupe la comparaison de deux cartes, les changements de compteurs GenAI, le coût par réussite et le rapprochement par tentative. La simulation API/GPU reste indicative. Un [inventaire en lecture seule](snapshot.md) prépare la restauration manuelle. La validation sur une charge réelle, l’attribution automatique et le dossier de décision signé restent à réaliser.
+
 La version **v2.0.5**, publiée le 27 octobre 2026, précède l’ajout du [comparateur expérimental hors ligne](../references/comparison.md)
 sur `main`. H0 et H1 restent à valider en pilote. Le parcours de migration complet et
 le dossier de décision restent à l’étude. Dependabot suit les actions GitHub et

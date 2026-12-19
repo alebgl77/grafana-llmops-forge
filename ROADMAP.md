@@ -11,6 +11,13 @@ chooses and controls external integrations; there is no mandatory Forge Cloud.
 
 ## Release, integration and proposed work
 
+On `main`, [review a migration](references/telemetry_diff.md), inspect
+[GenAI counters](references/otel_counters.md), [reconcile attempts](references/reconciliation.md)
+and [test API/GPU assumptions](references/hosting.md). The [CI report](references/pr_report.md)
+recomputes independent inputs. The [snapshot](docs/snapshot.md) captures existing
+Grafana resources before deployment. An end-to-end pilot, automated attribution
+and a signed promotion dossier remain future work.
+
 **v2.0.5**, released on 2026-10-27, predates the [experimental offline comparison](references/comparison.md)
 on `main`. H0 and H1 still need pilot validation. The full migration workflow and
 the decision dossier remain proposals. Dependabot tracks GitHub Actions and the

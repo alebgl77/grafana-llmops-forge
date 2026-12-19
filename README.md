@@ -2,9 +2,13 @@
 
 # Grafana LLMOps Forge
 
-When LLM spend jumps, compare **cost per request**, **spend by team** and
-**output tokens by model** in Grafana. Forge discovers the metrics your
-datasources expose and builds dashboards and alerts from them.
+**What breaks if you change your LLM telemetry?** Compare two discovery maps
+to see which Grafana panels, alerts and cost estimates would change. Forge
+also builds dashboards and alerts from the metrics your datasources expose.
+
+In the [paired example](#compare-two-runs), spend drops from **$0.38 to $0.37**.
+Only 36 of 40 tasks still meet quality and latency requirements, down from 38.
+Each successful task now costs **2.78% more**. [Reproduce the decision](#review-a-change-before-deployment).
 
 [Local Grafana demo](#local-grafana-demo) · [Use your own Grafana](#use-your-own-grafana) · [Compare two runs](#compare-two-runs) · [Seven dashboards](#the-seven-blueprints) · [Download the skill](../../releases) · [Français](docs/README.fr.md)
 
@@ -12,13 +16,14 @@ datasources expose and builds dashboards and alerts from them.
 Python 3.9 or later. No Grafana instance, token or package install is needed.
 
 ```bash
-python3 scripts/forge_dashboards.py --selftest --blueprints finops --review
+python3 scripts/forge_dashboards.py --selftest --blueprints finops
 ```
 
-Open **`selftest_output/review.html`** in a browser. Expand *Average cost per request*
-to see which counter supplies the denominator. The review shows all six panels
-from `finops.json`, with the exact queries, units and datasource UIDs. Remove
-`--blueprints finops` to explore all seven dashboards.
+This works on [v2.0.5](../../releases/tag/v2.0.5) and `main`. Inspect
+`selftest_output/finops.json`. On **`main`**, append `--review` to open
+the six panels' queries and units in `selftest_output/review.html`.
+The HTML review, comparison and commands in the next section require
+a checkout of `main`. They are absent from v2.0.5.
 
 The example uses synthetic native spend. Its coverage is `native_upstream_unverified`
 because Forge cannot tell whether the feed includes every charge. The offline review
@@ -30,6 +35,29 @@ shows configuration. The screenshot below comes from Grafana running the demo.
 On a live datasource, the team breakdown needs native spend with a group label.
 The cost per request panel needs a request count from that same datasource.
 [See how Forge chooses a cost source](#cost-that-scales).
+
+## Review a change before deployment
+
+Run the following command on `main` with Python 3.9 or later.
+
+```bash
+python3 scripts/pr_report.py --demo
+```
+
+The example shows **BLOCK** and exits successfully. It contains four independent
+synthetic inputs. One migration loses a dashboard, 11 panels and the budget
+alert. Its old usage histogram has been replaced by counters that cannot
+establish billable cost. None of these examples queries Grafana.
+
+| Question | How to investigate |
+| --- | --- |
+| Which measurements will disappear? | [Diff two discoveries](references/telemetry_diff.md) and review the changed queries. |
+| Did the collector change token accounting? | [Inspect GenAI inference counters](references/otel_counters.md). Cache and reasoning are subsets. |
+| Do attempts agree across systems? | [Reconcile provider, gateway and telemetry amounts](references/reconciliation.md), including retries and failures. |
+| At what volume could GPUs cost less? | [Test hosting assumptions](references/hosting.md) against capacity and success rates. |
+| Can the change pass CI? | [Run the GitHub Action or CLI](references/pr_report.md) with your own inputs. The gate rejects regressions and insufficient evidence. Hosting remains informational. |
+
+![Independent inputs to the PR checks, GPU scenario and local dashboard generation](docs/assets/decision-workflow.svg)
 
 ## Use your own Grafana
 
@@ -44,9 +72,20 @@ python3 scripts/forge_dashboards.py --capability capability_map.json --dry-run -
 
 Open `generated_dashboards/review.html` and check the proposed budget action.
 The file is self-contained and includes query text and any declared inventory shown
-on the dashboards. Keep it with your private exports. Only runs with `--review`
-refresh it. Check `configuration_review` and `generated_at` in `deploy_manifest.json`
-before relying on an earlier export.
+on the dashboards. Keep it with your private exports. Use a dedicated output
+directory. Each successful generation lists its files in `export_sha256`.
+Previously tracked, unmodified files that have become obsolete are retired.
+Review `preserved_local_edits` and `skipped_blueprints`. Explicitly requested
+but unavailable dashboards fail before deployment. An unsuccessful invocation
+can leave a prior export in place. Check the exit status before publishing.
+
+[Capture the prior state](docs/snapshot.md) in a new private directory and
+review the proposed changes before deploying. For multiple organizations,
+use the same explicit `--org-id` for generation and deployment.
+
+```bash
+python3 scripts/grafana_client.py --snapshot generated_dashboards/deploy_manifest.json --out-dir ../forge-snapshot-001
+```
 
 To deploy the selected dashboards and alerts, then capture their rendering, run
 
@@ -150,7 +189,7 @@ FinOps and its budget alert use the selected datasource. A cost/request ratio is
 
 Discovery preserves every metric name, model and provider value returned by the backend, with deterministic ordering and counts in `discovery_coverage`. This establishes **no local truncation**, not backend exhaustiveness: backend warnings, time scope and pagination are not certified. Inline estimates expose fully priced, partially priced and unpriced model counts in FinOps, CLI diagnostics and `financial_source.coverage`. Missing prices make the amount an explicit **subtotal** and omit the budget alert. Older maps without consistent coverage metadata still produce estimates limited to listed models; re-run `discover.py` before enabling their budget. Even an eligible inline budget only covers returned models. A valid zero price counts as priced.
 
-Inline composition is capped at **40 models with usable prices**. Above that limit, no monetary subtotal or budget is generated: select the financial datasource with `--datasource`, generate and load its recording rules, then repeat discovery and forge. All priced models supplied to the rule generator are retained, including beyond 60 models. Recorded queries are shorter, but execution cost still depends on series count and time window. Native and recorded sources retain unverified upstream coverage and do not depend on registry coverage.
+Inline composition is capped at **40 models with usable prices**. Above that limit, no monetary subtotal or budget is generated: select the financial datasource with `--datasource`, generate and load its recording rules, then repeat discovery and forge. All priced models supplied to the rule generator are retained, including beyond 60 models. Recorded queries are shorter, but execution cost still depends on series count and time window. A native or external recorded amount has unverified upstream coverage. Forge marks incomplete recording rules with `llm:forge_cost:incomplete`. On rediscovery a known subtotal cannot enable a global budget. Review the coverage again when models change.
 
 Registry pricing requires an exact normalized ID or declared alias, with a validated date suffix accepted only against an exact base identity. Substring lookalikes remain unpriced. Inline monetary totals require at least one priced counter component to be calculable: complete telemetry absence stays unknown, while observed zero usage remains zero. If only one direction is available, the existing zero-fill policy for missing directions remains; this does not establish complete spend. Recorded cost joins remove source `region`/`vendor` dimensions before attaching registry provider-origin labels, avoiding duplicate output series when deployments span regions.
 
@@ -287,33 +326,21 @@ pinned container images.
 
 ## What it touches, and how to back it out
 
-The question a change advisory board asks first. The answer is deliberately
-narrow, and the narrowness is enforced rather than promised: `tests/audit_harness.py`
-fails the build if a write endpoint outside this list ever appears.
+Forge can create or reuse the **AI Observability** folder, overwrite dashboards
+by UID, and create, update or pause alert rules. A deterministic UID does not
+protect manual changes. Forge has no remote delete command.
 
-| Operation | Where | Reversible by |
-|---|---|---|
-| Create a folder | `AI Observability`, one folder, nothing else | deleting that folder |
-| Upsert dashboards | inside that folder, deterministic UIDs, `overwrite: true` | deleting that folder |
-| Provision alert rules | inside that folder, UIDs prefixed `alr-` | deleting that folder |
-| Read | datasource metadata, metric and label names via the datasource proxy | nothing to reverse |
-
-**The tool has no delete path.** It never removes a dashboard, a datasource, a
-rule or a folder, by design, so a misfire cannot destroy anything you already
-had. Reversal is therefore an action *you* take, and it is a single one:
-
-```bash
-# Everything the forge created lives in one folder. Remove it and the deployment
-# is gone: dashboards, alert rules and all.
-curl -X DELETE -H "Authorization: Bearer $GRAFANA_TOKEN" \
-     "$GRAFANA_URL/api/folders/$(curl -s -H "Authorization: Bearer $GRAFANA_TOKEN" \
-     "$GRAFANA_URL/api/folders" | python3 -c \
-     "import sys,json;print(next(f['uid'] for f in json.load(sys.stdin) if f['title']=='AI Observability'))")"
-```
-
-Or delete it from the UI: Dashboards → AI Observability → Folder settings →
-Delete. Generated recording rules are separate: they are a file you copied into
-Prometheus, so removing them is removing that file and reloading.
+1. Generate a dry run with the intended organization, folder and UID scope.
+   [Take a read-only snapshot](docs/snapshot.md) of the affected resources.
+   Resolve any apparent ownership conflict or unexpected absence before writing.
+2. Keep the snapshot private. After deployment reconcile the actual manifest and
+   live UIDs with the plan. Grafana can change between the reads and writes.
+3. To undo an update, restore the previous dashboard version or saved rule
+   through your organization's provisioning process. Check pause state and queries.
+   Review newly created UIDs separately with their owners. Deleting a folder
+   by title can destroy unrelated resources and cannot restore prior versions.
+4. Prometheus rules have their own lifecycle. Restore the previous file and
+   reload it through your normal configuration process.
 
 **What leaves your network: nothing by default.** The scripts talk only to your
 Grafana, which talks to your own Prometheus, Loki and Tempo. The explicit
@@ -337,7 +364,7 @@ Skills execute code, and [a 2026 Snyk audit found 36% of published skills had at
 - **Least privilege.** Works with an Editor service-account token. Alert provisioning degrades gracefully on 403 (exports JSON for manual import).
 - **No secret leakage.** Grafana credentials and the optional Artificial Analysis key are never logged, embedded in dashboards, persisted, or placed in URLs.
 - **No prompt-content capture.** `gen_ai.input/output.messages` stay off by default; the docs treat enabling them as a GDPR decision, not a flag.
-- **Idempotent & reversible.** Deterministic UIDs, one folder, `overwrite` semantics: delete the folder and it's gone.
+- **Scoped updates.** Deterministic UIDs and [read-only snapshots](docs/snapshot.md) support review and manual recovery.
 - **Offline-testable.** `--selftest` + `tests/audit_harness.py` (4 simulated instance topologies plus regression tests) runs with zero network, `tests/live_query_check.py` executes every generated query against a real Prometheus, and the demo stack gives a full end-to-end deploy. That's the CI; the badge above is the live workflow status.
 - **Live checks fail closed.** HTTP/transport errors, malformed responses, non-finite samples after the bounded startup wait, and zero checked expressions fail the query gate. Only specific conditional burn alerts, the 7-day adopter comparison, and the tool-error panel before any failed tool call may legitimately return no series. Supported Grafana CI jobs also exercise burn recovery with a controlled datasource; promtool tests independently validate the PromQL arithmetic.
 
@@ -379,7 +406,7 @@ tests/audit_harness.py        # offline checks across 4 instance topologies + re
 
 **Can I use Forge with an existing Grafana setup?** Forge works with self-hosted Grafana OSS, Enterprise and Grafana Cloud. It can reuse supported OpenTelemetry, LiteLLM and vLLM metrics. If you already use Grafana Cloud AI Observability, inspect the discovered signals and compare the generated panels with your existing dashboards before deployment.
 
-**Does it overwrite my existing dashboards?** No. Everything lives in its own folder with `llmops-forge`-tagged, deterministically-UID'd dashboards. Re-running updates in place.
+**Does it overwrite my existing dashboards?** A matching UID in the target folder can be overwritten, including local customizations. Review the [snapshot](docs/snapshot.md) before deploying.
 
 **Grafana Cloud?** Yes. Cloud is auto-detected; the image renderer is built in, so rendering capture is available without a local renderer. Semantic review remains separate.
 

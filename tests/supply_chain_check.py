@@ -108,14 +108,29 @@ def main() -> int:
         expected = {"SKILL.md"}
         expected.update("scripts/" + name + ".py" for name in (
             "compare_runs", "comparison_report", "discover", "forge_dashboards", "grafana_client",
-            "pricing_sources", "review", "visual_audit"))
+            "pricing_sources", "review", "visual_audit", "export_state",
+            "telemetry_diff", "reconcile_costs", "hosting_scenario", "pr_report"))
         expected.update("references/" + name for name in (
             "ai_governance_frameworks.md", "comparison.example.json", "comparison.md",
             "dashboard_blueprints.md", "eu_ai_act_observability.md",
             "grafana_api_compat.md", "instrumentation_guide.md", "locale.fr.json", "model_registry.json",
-            "pricing_provenance.md", "query_library.md", "visual_verification.md"))
+            "pricing_provenance.md", "query_library.md", "visual_verification.md",
+            "otel_counters.md", "telemetry.before.example.json", "telemetry.after.example.json",
+            "telemetry_diff.md", "reconciliation.example.json", "reconciliation.md",
+            "hosting.example.json", "hosting.md", "pr_report.md"))
         expected_paths = sorted("grafana-llmops-forge/" + name for name in expected)
         assert members == expected_paths, f"unexpected package diff: {set(members) ^ set(expected_paths)}"
+        # Exercise the documented quick starts with the actual archive only.
+        # The exact member list above is checked before extraction.
+        with zipfile.ZipFile(first) as package:
+            package.extractall(tmp / "extracted")
+        installed = tmp / "extracted" / "grafana-llmops-forge"
+        for script, args in (
+                ("forge_dashboards.py", ["--selftest", "--blueprints", "finops", "--review"]),
+                ("pr_report.py", ["--demo"])):
+            subprocess.run([sys.executable, "-I", str(installed / "scripts" / script), *args],
+                           cwd=installed, check=True, stdout=subprocess.PIPE)
+        assert (installed / "selftest_output" / "review.html").is_file()
         assert not any(name.endswith(("model_registry.local.json",
                                       "model_registry.artificial-analysis.cache.json"))
                        for name in members), (
