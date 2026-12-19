@@ -960,9 +960,12 @@ _arch = _svg_text("architecture.svg")
 check(f"schema annonce {len(forge_dashboards.BLUEPRINTS)} blueprints",
       f"{len(forge_dashboards.BLUEPRINTS)} blueprints" in _arch)
 _scripts = sorted(f for f in os.listdir(os.path.join(SK, "scripts")) if f.endswith(".py"))
-check("schema cite chaque script du pipeline",
-      all(s in _arch for s in _scripts),
-      str([s for s in _scripts if s not in _arch]))
+_review_arch = _svg_text("decision-workflow.svg")
+_review_scripts = {"telemetry_diff.py", "reconcile_costs.py", "hosting_scenario.py",
+                   "pr_report.py", "export_state.py"}
+_unmapped = [s for s in _scripts if s not in (_review_arch if s in _review_scripts else _arch)]
+check("les schemas de generation et de decision citent tous les scripts",
+      not _unmapped and _review_scripts.issubset(_scripts), str(_unmapped))
 
 _cw = _svg_text("governance-crosswalk.svg")
 _rows = [r[0] for r in forge_dashboards.CROSSWALK_ROWS]

@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "policy": {"max_absolute_microusd": 50, "max_unallocated_microusd": 10},
+  "provider": {
+    "scope": "synthetic-support-v1",
+    "currency": "USD",
+    "window_start": "2026-12-01T00:00:00Z",
+    "window_end": "2026-12-02T00:00:00Z",
+    "settled_through": "2026-12-02T00:00:00Z",
+    "basis": "reported",
+    "all_attempts": true,
+    "total_microusd": 8005,
+    "attempts": [
+      {"id": "a1", "cost_microusd": 3200, "failed": false, "retry": false},
+      {"id": "b1", "cost_microusd": 600, "failed": true, "retry": false},
+      {"id": "b2", "cost_microusd": 4200, "failed": false, "retry": true}
+    ]
+  },
+  "gateway": {
+    "scope": "synthetic-support-v1",
+    "currency": "USD",
+    "window_start": "2026-12-01T00:00:00Z",
+    "window_end": "2026-12-02T00:00:00Z",
+    "settled_through": "2026-12-02T01:00:00Z",
+    "basis": "reported",
+    "all_attempts": true,
+    "attempts": [
+      {"id": "a1", "cost_microusd": 3220},
+      {"id": "b1", "cost_microusd": 600},
+      {"id": "b2", "cost_microusd": 4180}
+    ]
+  },
+  "telemetry": {
+    "scope": "synthetic-support-v1",
+    "currency": "USD",
+    "window_start": "2026-12-01T00:00:00Z",
+    "window_end": "2026-12-02T00:00:00Z",
+    "settled_through": "2026-12-02T00:30:00Z",
+    "basis": "reported",
+    "all_attempts": true,
+    "attempts": [
+      {"id": "a1", "cost_microusd": 3200},
+      {"id": "b1", "cost_microusd": 600},
+      {"id": "b2", "cost_microusd": 4170}
+    ]
+  }
+}

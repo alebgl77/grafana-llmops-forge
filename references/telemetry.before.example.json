@@ -1,0 +1,74 @@
+{
+  "schema": "grafana-llmops-forge/capability-map",
+  "schema_version": 2,
+  "org_id": 1,
+  "instance": {
+    "url": "https://grafana.example.invalid",
+    "namespace": "default",
+    "major": 13
+  },
+  "datasources": {
+    "prometheus": [
+      {
+        "uid": "prom-demo",
+        "name": "Synthetic"
+      }
+    ],
+    "tempo": [],
+    "loki": []
+  },
+  "signals": {
+    "prom-demo": {
+      "otel_genai": {
+        "metric_names": [
+          "gen_ai_client_operation_duration_seconds_bucket",
+          "gen_ai_client_operation_duration_seconds_count",
+          "gen_ai_client_operation_duration_seconds_sum",
+          "gen_ai_client_token_usage_token_bucket",
+          "gen_ai_client_token_usage_token_count",
+          "gen_ai_client_token_usage_token_sum"
+        ],
+        "models_seen": ["gpt-5.4"],
+        "providers_seen": ["example"],
+        "model_label": "gen_ai_request_model",
+        "provider_label": "gen_ai_provider_name",
+        "label_bindings": {
+          "gen_ai_client_operation_duration_seconds_bucket": {
+            "model": ["gen_ai_request_model"],
+            "provider": ["gen_ai_provider_name"],
+            "group_labels": [{"label": "team", "cardinality": 3}],
+            "operation": ["gen_ai_operation_name"],
+            "error": ["error_type"],
+            "tool": ["gen_ai_tool_name"]
+          },
+          "gen_ai_client_operation_duration_seconds_count": {
+            "model": ["gen_ai_request_model"],
+            "provider": ["gen_ai_provider_name"],
+            "group_labels": [{"label": "team", "cardinality": 3}],
+            "operation": ["gen_ai_operation_name"],
+            "error": ["error_type"],
+            "tool": ["gen_ai_tool_name"]
+          },
+          "gen_ai_client_token_usage_token_sum": {
+            "model": ["gen_ai_request_model"],
+            "provider": ["gen_ai_provider_name"],
+            "group_labels": [{"label": "team", "cardinality": 3}],
+            "agent": ["gen_ai_agent_name"],
+            "token_type": ["gen_ai_token_type"]
+          }
+        },
+        "discovery_coverage": {
+          "scope": "backend_returned_values",
+          "local_truncation": false,
+          "backend_completeness": "unknown",
+          "counts": {
+            "metric_names": 6,
+            "models_seen": 1,
+            "providers_seen": 1
+          }
+        }
+      }
+    }
+  },
+  "datasource_errors": []
+}

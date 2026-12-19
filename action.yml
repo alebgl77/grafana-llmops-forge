@@ -1,0 +1,48 @@
+name: Forge LLMOps review
+description: Recompute selected checks on local evidence and publish an aggregate GitHub Actions job summary
+inputs:
+  before:
+    description: Baseline discovery map, requires after
+    required: false
+  after:
+    description: Proposed discovery map, requires before
+    required: false
+  comparison:
+    description: Paired evaluation input JSON
+    required: false
+  reconciliation:
+    description: Matched cost ledger input JSON
+    required: false
+  hosting:
+    description: API and GPU assumptions, informational only
+    required: false
+  gate:
+    description: Require every selected operational check to be favorable
+    required: false
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - name: Review LLMOps evidence
+      shell: bash
+      env:
+        BEFORE: ${{ inputs.before }}
+        AFTER: ${{ inputs.after }}
+        COMPARISON: ${{ inputs.comparison }}
+        RECONCILIATION: ${{ inputs.reconciliation }}
+        HOSTING: ${{ inputs.hosting }}
+        GATE: ${{ inputs.gate }}
+      run: |
+        set -euo pipefail
+        args=(--github-summary)
+        if [[ -n "$BEFORE" ]]; then args+=("--before=$BEFORE"); fi
+        if [[ -n "$AFTER" ]]; then args+=("--after=$AFTER"); fi
+        if [[ -n "$COMPARISON" ]]; then args+=("--comparison=$COMPARISON"); fi
+        if [[ -n "$RECONCILIATION" ]]; then args+=("--reconciliation=$RECONCILIATION"); fi
+        if [[ -n "$HOSTING" ]]; then args+=("--hosting=$HOSTING"); fi
+        case "$GATE" in
+          true) args+=(--gate) ;;
+          false) ;;
+          *) echo "gate must be true or false"; exit 2 ;;
+        esac
+        python3 -I "$GITHUB_ACTION_PATH/scripts/pr_report.py" "${args[@]}"

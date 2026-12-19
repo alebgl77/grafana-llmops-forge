@@ -8,6 +8,16 @@ description: Runs AI/LLM observability on Grafana (OSS, Cloud, Enterprise). Comp
 
 Use `GRAFANA_URL` and a service-account token for live discovery, dashboard generation, alerting, FinOps and governance. For an offline comparison, skip the Grafana pipeline.
 
+## Review a change before deployment
+
+Run `python3 scripts/pr_report.py --demo` for independent synthetic examples.
+For real evidence use [the CLI guide](references/pr_report.md). Inspect the
+[telemetry diff](references/telemetry_diff.md) and [token contract](references/otel_counters.md),
+[reconcile attempts](references/reconciliation.md) and keep [hosting estimates](references/hosting.md)
+separate. Do not equate reported spend with an invoice. A known subtotal
+marked `llm:forge_cost:incomplete` remains ineligible for a global budget.
+Publish only the current successful manifest's files and check skipped resources.
+
 ## Compare two runs offline (experimental)
 
 Use the [input guide](references/comparison.md) for user-supplied evidence. Try the
@@ -34,7 +44,7 @@ the missing evidence and next action. A favorable result alone never authorizes 
 2. **Four telemetry dialects, one mental model.** LLM signals arrive in four practical shapes: OTel GenAI conventions (`gen_ai_*`, Development status, v1.4x, opt-in `OTEL_SEMCONV_STABILITY_OPT_IN=gen_ai_latest_experimental`), LiteLLM gateway (`litellm_*`, native USD spend), inference engines (`vllm:*`, `tgi_*`), and GPU (`DCGM_*`). Evaluation signals (`gen_ai_evaluation_*`, RAGAS, guardrails) form a fifth, optional one. Each blueprint is translated into whatever is actually emitted.
 3. **Cost is computed, not hoped for.** Resolve one financial source across all datasources: the exact recorded total (`llm:cost_usd_per_second`), then native LiteLLM spend, then OTel composition against the price registry. Equal-priority candidates require `--datasource <UID|unique name>`; never silently mix scopes. Native spend is not an audited invoice. Registry/Artificial Analysis provenance applies to OTel estimates and generated rules, not automatically to a selected native or recorded amount. The registry carries a verification date; if it is older than 30 days and web search is available, refresh the prices of the **detected** models from the official pages BEFORE generating cost panels (protocol in `references/model_registry.json`, key `_meta.refresh_protocol`).
 4. **Governance is observable, and the framework is a reading, not a rebuild.** The same telemetry answers three regimes: EU AI Act (Art. 12 logging, Art. 26(6) retention, Art. 73 incidents, Art. 50 transparency), ISO/IEC 42001 (A.6.2.6 operation and monitoring, A.6.2.8 event logs, A.9 use, A.10 suppliers) and NIST AI RMF (MANAGE 4.1 post-deployment monitoring, MEASURE 2.x evaluation, GOVERN 6.x third-party). `--framework` selects which readings the governance board renders; the measured panels are identical either way. Ask which regime applies before assuming the AI Act; it is the wrong default outside Europe. Crosswalk and caveats in `references/ai_governance_frameworks.md`. Never present this as legal advice or as certification.
-5. **Total idempotence.** Deterministic UIDs (name hash), upsert with overwrite, a single "AI Observability" folder. Re-running the forge is always safe. `--dry-run` covers everything that writes.
+5. **Scope every update.** Deterministic UIDs in the "AI Observability" folder can overwrite prior customizations. Use `--dry-run` with the intended scope and check the existing assets before deploying.
 6. **Graceful degradation.** No LLM signal is not a failure: produce an **instrumentation gap report** (what to wire, in which order, with the exact configs from `references/instrumentation_guide.md`), and still deploy the governance dashboard (it works without metrics).
 7. **Separate deployment, capture and review.** Capture real rendering with `visual_audit.py` (native Grafana renderer or Playwright fallback). The script and CI do not perform semantic vision review. When a human or vision-capable agent performs that separate review, use `references/visual_verification.md` and record the observed verdict; allow at most two remediation rounds. Never call a result visually verified from an API response, capture status or CI badge. If review is unavailable or not performed, report that explicitly alongside the deployment and capture outcomes.
 
@@ -145,7 +155,7 @@ not establish per-model completeness or collector freshness.
 
 Validate the complete inventory against the full capability map **before** datasource filtering, price fallback/cache writes or Grafana access, including dry-run. Then render only the selected scope. Several deployments may share one model; retain them all. An exact model-label match means only `observed_in_capability_map`, never verified endpoint/locality/evidence. Supplied locations are `declared`; absent ones `unknown`. Evidence references are escaped text, never clickable links or fetched documents. Do not collect prompts or secrets. The manifest contains bounded scope/declaration counts (`records_with_observed_model` counts deployment records), without endpoint hosts or evidence content. Never present declarations as residency assurance or certification.
 
-**Backing it out.** Say this without being asked when deploying to a production instance: everything created lives in one folder, the tool has no delete path of its own, and removing that folder removes the whole deployment: dashboards and alert rules together. Generated recording rules are a separate file in Prometheus. The exact command is in the README under "What it touches".
+**Backing it out.** Before writing, run `python3 scripts/grafana_client.py --snapshot generated_dashboards/deploy_manifest.json --out-dir ../forge-snapshot-001` against a successful dry run. Choose a new private directory outside the project. Verify the instance, organization, folder, affected UIDs and planned changes. The snapshot reads Grafana and saves potentially sensitive content locally. Restore previous versions of changed objects through the owner's normal process. Review new UIDs individually with their owners. Never recommend deleting a folder by title. Handle Prometheus rule files separately.
 
 **What an agent sees.** The capability map carries metric names, model names and team or service label values from the instance. That is organisational metadata entering the conversation. If the user's policy restricts that, point out that the scripts run standalone as a CLI and need no model at all.
 

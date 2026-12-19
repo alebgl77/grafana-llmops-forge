@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Les signaux de trafic restent utilisables en présence d’évaluations. La sélection des équipes et des évaluateurs respecte les dimensions des métriques.
+- Les sous-totaux enregistrés restent identifiables après redécouverte. Les demandes impossibles sont signalées et les anciens exports suivis sont retirés si leur contenu est intact.
+- L’inventaire en lecture seule conserve l’état des ressources ciblées avant déploiement. La restauration reste manuelle.
+- Les compteurs GenAI, la comparaison de deux découvertes, le rapprochement des coûts par tentative et la simulation API/GPU sont disponibles sur `main`. L’action GitHub recalcule les contrôles demandés et produit une synthèse dans le job.
+
 - Un comparateur expérimental hors ligne mesure le coût par tâche réussie,
   signale les régressions et calcule le seuil de parité à partir de deux
   évaluations appariées. Rapports HTML en français ou anglais et export JSON.

@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "hours": 720,
+  "tasks": 200000,
+  "deadline_ms": 2000,
+  "min_success_bps": 9000,
+  "same_workload": true,
+  "costs_complete": true,
+  "api": {
+    "fixed_microusd": 0,
+    "cost_per_attempt_microusd": 10000,
+    "retry_bps": 500,
+    "success_bps": 9500
+  },
+  "gpu": {
+    "count": 2,
+    "per_gpu_hour_microusd": 1000000,
+    "infrastructure_microusd": 180000000,
+    "operations_microusd": 360000000,
+    "cost_per_attempt_microusd": 500,
+    "retry_bps": 1000,
+    "success_bps": 9000,
+    "fleet_attempts_per_hour": 550,
+    "available_bps": 9500,
+    "max_utilization_bps": 8000
+  }
+}
