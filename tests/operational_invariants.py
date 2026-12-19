@@ -1,13 +1,15 @@
 """Verify discovery, dashboard scope and operational alerts without a network."""
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import pathlib
 import re
-import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
 import discover  # noqa: E402
@@ -84,14 +86,23 @@ class OperationalTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             source = root / "cap.json"
-            source.write_text(json.dumps(cap), encoding="utf-8")
+
+            def open_input(path, *args, **kwargs):
+                # Exercise the real CLI parser and manifest writer with an in-memory discovery.
+                if pathlib.Path(path) == source:
+                    return io.StringIO(json.dumps(cap))
+                return open(path, *args, **kwargs)
+
             for name, options, code in (("gateway", [], 2), ("finops", [], 0),
                                         ("gateway", ["--datasource", "b"], 0)):
                 out = root / (name + str(code))
-                result = subprocess.run([sys.executable, forge.__file__, "--dry-run",
-                                         "--capability", str(source), "--out-dir", str(out),
-                                         "--blueprints", name, *options], capture_output=True)
-                self.assertEqual(result.returncode, code, result.stderr)
+                argv = ["forge", "--dry-run", "--capability", str(source), "--out-dir", str(out),
+                        "--blueprints", name, *options]
+                errors = io.StringIO()
+                with mock.patch.object(forge, "open", open_input, create=True), mock.patch.object(sys, "argv", argv), \
+                        contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(errors):
+                    self.assertEqual(forge.main(), code, errors.getvalue())
+                self.assertFalse(source.exists())
                 m = json.loads((out / "deploy_manifest.json").read_text(encoding="utf-8"))
                 diag = m["operational_source"]
                 self.assertEqual(diag["dialect"], "litellm")
