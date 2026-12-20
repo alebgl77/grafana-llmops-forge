@@ -856,12 +856,12 @@ check("la sonde Grafana attend le proxy de la datasource de demonstration",
       _grafana_probe[0] == "CMD-SHELL"
       and f"/api/datasources/proxy/uid/{_ds['uid']}/api/v1/status/buildinfo" in _grafana_probe[1],
       str(_grafana_probe))
-_prometheus_runtime_version = (_svc["prometheus"]["image"].split("@", 1)[0]
-                               .rsplit(":", 1)[1].removeprefix("v"))
-_prometheus_datasource_version = str(_ds["jsonData"]["prometheusVersion"])
-check("version Prometheus de la datasource == version runtime",
-      _prometheus_datasource_version == _prometheus_runtime_version,
-      f"datasource {_prometheus_datasource_version} vs runtime {_prometheus_runtime_version}")
+_prometheus_image = _svc["prometheus"]["image"]
+check("Grafana derive la version de la meme image Prometheus epinglee",
+      re.fullmatch(r"prom/prometheus:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}", _prometheus_image)
+      and _svc["grafana"]["environment"].get("image") == _prometheus_image
+      and _ds["jsonData"].get("prometheusVersion") == "$DEMO_PROMETHEUS_VERSION",
+      _prometheus_image)
 check("timeInterval de la datasource == scrape_interval "
       "(sinon $__rate_interval fausse tous les panneaux)",
       _ds["jsonData"]["timeInterval"] == _pcfg["global"]["scrape_interval"],
