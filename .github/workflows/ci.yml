@@ -259,7 +259,7 @@ jobs:
           PY
           python scripts/forge_dashboards.py --capability cap.json \
             --blueprints auto --deploy --with-alerts --export-portable
-      - name: Assert dashboards are live and queryable
+      - name: Check the provisioned Prometheus version and deployed dashboards
         env: {GRAFANA_URL: "http://localhost:3000"}
         run: |
           python - <<'PY'
@@ -270,6 +270,12 @@ jobs:
                   "http://localhost:3000" + p,
                   headers={"Authorization": "Basic " + auth})
               return json.load(urllib.request.urlopen(r))
+          source = get("/api/datasources/uid/demo-prometheus")
+          build = get("/api/datasources/proxy/uid/demo-prometheus/api/v1/status/buildinfo")
+          declared = source["jsonData"]["prometheusVersion"]
+          actual = build["data"]["version"]
+          assert actual and declared == actual, f"Grafana declares {declared!r}, Prometheus reports {actual!r}"
+          print(f"Prometheus {actual} matches the provisioned datasource")
           ds = get("/api/search?tag=llmops-forge")
           assert len(ds) >= 5, f"expected >=5 dashboards, got {len(ds)}"
           for d in ds:

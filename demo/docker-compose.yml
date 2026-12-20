@@ -14,6 +14,12 @@
 #     the Python stdlib) so nothing has to be installed at runtime
 #   - ports bind to 127.0.0.1: a demo on a laptop has no business listening on
 #     the local network
+
+# Keep a single literal image line for Dependabot. Compose also passes this
+# mapping to Grafana so changing the pin recreates both containers.
+x-prometheus-image: &prometheus-image
+  image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+
 services:
   emitter:
     image: python:3.15-slim-bookworm@sha256:703fe652e2a2e47adbeaad9e7513221004a80f013c7c2e01a5ddccf2854c43cc
@@ -39,7 +45,7 @@ services:
     restart: unless-stopped
 
   prometheus:
-    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+    <<: *prometheus-image
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
@@ -68,7 +74,18 @@ services:
   grafana:
     image: "${GRAFANA_IMAGE:-grafana/grafana:12.4.9@sha256:\
       9b58461280b4d2992d4399823c9427d0fcf5f0fd7f376c93f2dea876158b867b}"
+    # Grafana provisioning expects the bare version, without v or the digest.
+    entrypoint:
+      - /bin/sh
+      - -eu
+      - -c
+      - |
+        tag=$${image%@*}
+        export DEMO_PROMETHEUS_VERSION="$${tag##*:v}"
+        exec /run.sh "$$@"
+      - /run.sh
     environment:
+      <<: *prometheus-image
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: admin
       # Anonymous viewer keeps the demo one click away. Acceptable only because

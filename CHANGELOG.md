@@ -14,7 +14,8 @@
   tableaux gèrent mieux les coûts partiels, les filtres et les grilles de panneaux.
 - Le registre distingue les tarifs indisponibles des coûts nuls. Les animations
   sont reconstruites avec Pillow 13.
-- La démo passe à Prometheus 3.16.0 et actualise l’image Python 3.15.
+- La démo passe à Prometheus 3.17.0 et actualise l’image Python 3.15.
+  Grafana déduit la version de Prometheus de l’image Docker épinglée dans Compose.
   Grafana doit pouvoir joindre Prometheus via sa source de données avant la découverte.
 
 ## [2.0.5] - 2026-10-27
